@@ -88,8 +88,9 @@ test('cliente móvil y escritorio: precio exacto, sabores sin precio, carrito, r
   fs.mkdirSync(path.join(root,'artifacts'),{recursive:true});await page.locator('#product-overlay .sheet').screenshot({animations:'disabled',path:path.join(root,`artifacts/precio-tamano-${width}.png`)});
   await page.locator('#product-overlay .sheet-close').click();await page.locator('[data-category="Pizzas especiales"]').click();
   const combined=catalog.products.find(product=>product.name==='Pizza combinada');await page.locator(`[data-add="${combined.id}"]`).click();
-  assert.equal(await page.locator('.modifier--flavor .option em').count(),0);assert.match(await page.locator('.modifier--flavor .modifier-help').innerText(),/Sin costo/);
-  assert.equal(await page.locator('.modifier--size').count(),1);assert.equal(await page.locator('#product-detail').evaluate(node=>node.scrollWidth<=node.clientWidth+1),true);
+  const flavorOptions=page.locator(`[data-modifier="${combined.modifiers[1].id}"] .option em`);
+  assert.ok(await flavorOptions.count()>0);assert.ok((await flavorOptions.allTextContents()).every(text=>text==='Incluido'));
+  assert.equal(await page.locator(`[data-modifier="${combined.modifiers[0].id}"]`).count(),1);assert.equal(await page.locator('#product-detail').evaluate(node=>node.scrollWidth<=node.clientWidth+1),true);
   assert.deepEqual(errors,[]);await ctx.close();
  }});}finally{await browser.close();}
 });
