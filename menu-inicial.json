@@ -1015,7 +1015,7 @@
       "id": "ff1bca87-a7d8-510b-acb5-640b7dda337b",
       "name": "Mini · 27 × 27 cm",
       "kind": "Tamaño pizza especial",
-      "price": 0,
+      "price": 46000,
       "available": true,
       "sort_order": 0,
       "version": 1
@@ -1024,7 +1024,7 @@
       "id": "bb012fe0-aee3-50d5-a9d1-d834fd80819c",
       "name": "Mediana · 37 × 37 cm",
       "kind": "Tamaño pizza especial",
-      "price": 17000,
+      "price": 63000,
       "available": true,
       "sort_order": 1,
       "version": 1
@@ -1033,7 +1033,7 @@
       "id": "ca51cab1-731d-5b54-a8b4-e213de76debf",
       "name": "Maxi · 45 × 45 cm",
       "kind": "Tamaño pizza especial",
-      "price": 32000,
+      "price": 78000,
       "available": true,
       "sort_order": 2,
       "version": 1
@@ -1042,7 +1042,7 @@
       "id": "fe2d2dbc-cac2-5d66-a249-2d90f9a71261",
       "name": "Super maxi · 54 × 54 cm",
       "kind": "Tamaño pizza especial",
-      "price": 50000,
+      "price": 96000,
       "available": true,
       "sort_order": 3,
       "version": 1
@@ -1051,7 +1051,7 @@
       "id": "e03bc6e3-5541-5a4b-a12d-5442a190fba0",
       "name": "Mini · 27 × 27 cm",
       "kind": "Tamaño pizza sencilla",
-      "price": 0,
+      "price": 43000,
       "available": true,
       "sort_order": 0,
       "version": 1
@@ -1060,7 +1060,7 @@
       "id": "1c8ba5d5-cdb7-598b-a5e7-e7a04535c3bb",
       "name": "Mediana · 37 × 37 cm",
       "kind": "Tamaño pizza sencilla",
-      "price": 13000,
+      "price": 56000,
       "available": true,
       "sort_order": 1,
       "version": 1
@@ -1069,7 +1069,7 @@
       "id": "7a18dc02-fa38-5b5e-a263-eafd6c4203a3",
       "name": "Maxi · 45 × 45 cm",
       "kind": "Tamaño pizza sencilla",
-      "price": 32000,
+      "price": 75000,
       "available": true,
       "sort_order": 2,
       "version": 1
@@ -1078,7 +1078,7 @@
       "id": "0dc6c9b7-3478-5ba0-adca-7065cc0dd301",
       "name": "Super maxi · 54 × 54 cm",
       "kind": "Tamaño pizza sencilla",
-      "price": 45000,
+      "price": 88000,
       "available": true,
       "sort_order": 3,
       "version": 1

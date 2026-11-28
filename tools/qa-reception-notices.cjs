@@ -5,7 +5,7 @@ const root=path.resolve(__dirname,'..');
 (async()=>{
  const h=harness({seedMenu:true}),catalog=h.call('dp_get_catalog'),product=catalog.products.find(p=>p.name==='Pizza La Pamplonita'),group=product.modifiers[0];
  const size=catalog.toppings.find(option=>option.kind===group.source&&option.name.startsWith('Super maxi'));
- const create=(name)=>h.call('createOrder',{order:h.order(product,{customerName:name,phone:'3102241444',notes:'Separar salsa de ajo',items:[{productId:product.id,quantity:2,unitPrice:product.price+size.price,selectionIds:{[group.id]:[size.id]}}]})});
+ const create=(name)=>h.call('createOrder',{order:h.order(product,{customerName:name,phone:'3102241444',notes:'Separar salsa de ajo',items:[{productId:product.id,quantity:2,unitPrice:size.price,selectionIds:{[group.id]:[size.id]}}]})});
  const oldest=create('Ángela López');assert.equal(oldest.ok,true);
  for(let i=0;i<104;i++)assert.equal(create('Cliente '+i).ok,true);
  const table={id:'10000000-0000-4000-8000-000000000001',table_number:7,table_name:'Mesa 7',is_active:true};
@@ -86,7 +86,7 @@ const root=path.resolve(__dirname,'..');
   assert.equal(h.call('dp_get_order',{id:arrived.orderId}).order.status,'nueva','Ver comanda no acepta ni cambia el pedido.');
   await page.keyboard.press('Escape');
   await page.evaluate(()=>location.hash='inventory');await page.locator('#inventory.section-active').waitFor();
-  const staff=h.call('dp_create_staff_order',{order:{requestId:require('node:crypto').randomUUID(),customerName:'Laura individual',items:[{productId:product.id,name:product.name,quantity:1,unitPrice:product.price+size.price,selectionIds:{[group.id]:[size.id]},notes:'',takeaway:true}]}},'waiter');assert.equal(staff.ok,true,staff.error);
+  const staff=h.call('dp_create_staff_order',{order:{requestId:require('node:crypto').randomUUID(),customerName:'Laura individual',items:[{productId:product.id,name:product.name,quantity:1,unitPrice:size.price,selectionIds:{[group.id]:[size.id]},notes:'',takeaway:true}]}},'waiter');assert.equal(staff.ok,true,staff.error);
   await page.evaluate(id=>window.dispatchEvent(new StorageEvent('storage',{key:'don_pieros_order_signal_v1',newValue:JSON.stringify({orderId:id,at:Date.now()})})),staff.orderId);
   const staffNotice=page.locator(`[data-notice-key="order:${staff.orderId}"]`);await staffNotice.waitFor();
   assert.equal(await staffNotice.evaluate(node=>getComputedStyle(node).borderLeftColor),'rgb(37, 99, 235)');

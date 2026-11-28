@@ -2,8 +2,8 @@ const test=require('node:test'),assert=require('node:assert/strict'),crypto=requ
 const {harness}=require('./helpers/don-pieros-gas.cjs');
 function setup(){
  const h=harness(),first=h.product();
- const mini=h.save('toppings',{name:'Mini',kind:'Tamaño pizza QA',price:0,available:true});
- const maxi=h.save('toppings',{name:'Maxi',kind:mini.kind,price:10000,available:true});
+ const mini=h.save('toppings',{name:'Mini',kind:'Tamaño pizza QA',price:20000,available:true});
+ const maxi=h.save('toppings',{name:'Maxi',kind:mini.kind,price:30000,available:true});
  const product=h.save('products',{name:'Pizza extra',category:'Pizzas',price:20000,available:true,modifiers:[{id:'size',name:'Elige el tamaño',source:mini.kind,required:true,min:1,max:1,usePrice:true}]});
  const receipt=h.call('createOrder',{order:h.order(first)}),original=h.call('dp_get_order',{id:receipt.orderId}).order;
  const added=h.call('dp_add_order_product',{id:original.id,version:original.version,operationId:crypto.randomUUID(),item:{productId:product.id,quantity:2,unitPrice:20000,selectionIds:{size:[mini.id]},notes:'Nota inicial'}});

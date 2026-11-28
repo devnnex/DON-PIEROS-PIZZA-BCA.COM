@@ -219,3 +219,26 @@ body[data-page="admin"] :is(button,a):active{transition-duration:0s}
 .dp-neighborhood-card footer [data-dp-delete] { background:#fff0ef; border-color:#e9b9b5; color:#922b28; }
 .dp-neighborhood-card footer [data-dp-edit]:hover { background:#d6e8ff; }
 .dp-neighborhood-card footer [data-dp-delete]:hover { background:#ffdedb; }
+/* Separar tamaños, sabores y adicionales sin alterar el catálogo de productos. */
+#webmenu .dp-pricing-notice { margin:0; padding:14px 16px; border:1px solid #d4b16d; border-radius:12px; background:#fff8e7; color:#604815; font-size:.95rem; line-height:1.5; }
+#webmenu[data-catalog-kind="toppings"] #dp-catalog-list { display:grid; gap:28px; }
+#webmenu .dp-option-section { min-width:0; padding:20px; border:1px solid #d8dfe5; border-radius:16px; background:#fff; }
+#webmenu .dp-option-section>header { padding-bottom:14px; border-bottom:1px solid #e4e7eb; }
+#webmenu .dp-option-section>header h3 { display:flex; align-items:center; gap:10px; margin:0; font-size:1.25rem; color:#233246; }
+#webmenu .dp-option-section>header h3 span { padding:3px 9px; border-radius:999px; background:#edf1f5; font-size:.875rem; }
+#webmenu .dp-option-section>header p,#webmenu .dp-option-empty { margin:8px 0 0; color:#526071; font-size:.95rem; line-height:1.5; }
+#webmenu .dp-option-group { margin-top:20px; }
+#webmenu .dp-option-group h4 { margin:0 0 12px; font-size:1rem; color:#374457; }
+#webmenu .dp-option-section--size { border-top:4px solid #44678a; }
+#webmenu .dp-option-section--flavor { border-top:4px solid #428366; }
+#webmenu .dp-option-section--extra { border-top:4px solid #aa7930; }
+#webmenu[data-catalog-kind="toppings"] .dp-option-section .dp-menu-grid { grid-template-columns:repeat(auto-fill,minmax(min(100%,230px),1fr)); gap:14px; }
+#webmenu[data-catalog-kind="toppings"] .dp-option-section .dp-menu-card { padding:16px; display:flex; flex-direction:column; }
+#webmenu[data-catalog-kind="toppings"] .dp-option-section .dp-menu-card footer { margin-top:auto; }
+#webmenu[data-catalog-kind="toppings"] .dp-option-section .dp-menu-card h3 { margin:10px 0; font-size:1.125rem; }
+#webmenu[data-catalog-kind="toppings"] .dp-option-section .dp-menu-card small,#webmenu[data-catalog-kind="toppings"] .dp-option-section .dp-status { font-size:.875rem; }
+#webmenu[data-catalog-kind="toppings"] .dp-menu-card>div>p>small { padding:0; border:0; background:none; color:inherit; font-weight:500; }
+#webmenu[data-catalog-kind="toppings"] .dp-option-section--flavor .dp-menu-card { background:#f8fbf9; border-color:#d6e5dc; }
+#webmenu[data-catalog-kind="toppings"] .dp-option-section--flavor .dp-menu-card>div>p { color:#2c6549; font-size:1rem; }
+#webmenu[data-catalog-kind="toppings"] .dp-option-section .dp-menu-card footer button { font-size:.875rem; }
+@media(max-width:540px) { #webmenu .dp-option-section { padding:14px; } }

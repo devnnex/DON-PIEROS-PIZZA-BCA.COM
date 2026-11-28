@@ -3,7 +3,7 @@ const {chromium}=require('playwright-core'),{harness}=require('../tests/helpers/
 (async()=>{
  const h=harness({seedMenu:true}),catalog=h.call('dp_get_catalog'),product=catalog.products.find(p=>p.name==='Pizza Don Pieros'),group=product.modifiers[0],size=catalog.toppings.find(t=>t.kind===group.source&&t.name.startsWith('Mediana'));
  h.context.Utilities.formatDate=(date,zone,format)=>{const value=new Intl.DateTimeFormat('en-CA',{timeZone:zone,year:'numeric',month:'2-digit',day:'2-digit'}).format(date);return format==='yyyyMMdd'?value.replaceAll('-',''):value;};
- const create=name=>h.call('createOrder',{order:h.order(product,{customerName:name,items:[{productId:product.id,quantity:1,unitPrice:product.price+size.price,selectionIds:{[group.id]:[size.id]}}]})});
+ const create=name=>h.call('createOrder',{order:h.order(product,{customerName:name,items:[{productId:product.id,quantity:1,unitPrice:size.price,selectionIds:{[group.id]:[size.id]}}]})});
  const receipt=create('Cliente web'),errors=[],calls=[];let loseResponse=false,rejectCheckout=false,failBeforeWrite=0;
  const browser=await chromium.launch({headless:true,executablePath:'C:/Program Files/Google/Chrome/Application/chrome.exe'});
  try{

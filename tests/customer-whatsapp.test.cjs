@@ -21,7 +21,7 @@ test('WhatsApp usa cajas y precios confirmados por el servidor para recoger, dom
  for(const size of catalog.toppings.filter(t=>t.kind===sizes.source))for(const fulfillment of ['pickup','delivery','dinein']){
   const neighborhood=h.save('neighborhoods',{name:'Barrio QA',delivery_fee:6000,available:true});
   const raw=h.order(product,{fulfillment,address:'Calle 10 numero 20',neighborhoodId:neighborhood.id,neighborhood:neighborhood.name,
-    deliveryFee:fulfillment==='delivery'?6000:0,items:[{productId:product.id,quantity:2,unitPrice:product.price+size.price,selectionIds:{[sizes.id]:[size.id],[flavors.id]:choices}}]});
+    deliveryFee:fulfillment==='delivery'?6000:0,items:[{productId:product.id,quantity:2,unitPrice:size.price,selectionIds:{[sizes.id]:[size.id],[flavors.id]:choices}}]});
   const result=h.call('createOrder',{order:raw});assert.equal(result.ok,true,result.error);
   const text=new URL(context.orderWhatsAppUrl({...raw,items:result.orderItems,subtotal:result.subtotal,packagingFee:result.packagingFee,deliveryFee:result.deliveryFee,paymentMethod:'Efectivo'},result.orderId,result.total)).searchParams.get('text');
   const fee=fulfillment==='dinein'?0:/Maxi/i.test(size.name)?4000:2000;

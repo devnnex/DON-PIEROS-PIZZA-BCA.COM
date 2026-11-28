@@ -2,7 +2,7 @@ const test=require('node:test'),assert=require('node:assert/strict'),crypto=requ
 const {harness}=require('./helpers/don-pieros-gas.cjs');
 function setup(fulfillment='pickup',kind='Tamaño pizza QA'){
  const h=harness(),original=h.product();
- const size=h.save('toppings',{name:'Mini',kind,price:3000,available:true});
+ const size=h.save('toppings',{name:'Mini',kind,price:kind.startsWith('Tamaño pizza')?23000:3000,available:true});
  const product=h.save('products',{name:'Pizza adicional',category:'Pizzas',price:20000,available:true,modifiers:[{id:'size',name:'Elige el tamaño',source:size.kind,required:true,min:1,max:1,usePrice:true}]});
  const receipt=h.call('createOrder',{order:h.order(original,{fulfillment,...(fulfillment==='delivery'?{address:'Calle 10 # 5-20',neighborhood:'Centro'}:{})})});
  assert.equal(receipt.ok,true,receipt.error);

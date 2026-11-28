@@ -2,7 +2,7 @@ const test=require('node:test'),assert=require('node:assert/strict'),crypto=requ
 const {harness}=require('./helpers/don-pieros-gas.cjs');
 function setup(extra={}){
  const h=harness({seedMenu:true}),catalog=h.call('dp_get_catalog'),product=catalog.products.find(p=>p.name==='Pizza Don Pieros'),group=product.modifiers[0],size=catalog.toppings.find(t=>t.kind===group.source&&t.name.startsWith('Mediana'));
- const receipt=h.call('createOrder',{order:h.order(product,{...extra,items:[{productId:product.id,quantity:2,unitPrice:product.price+size.price,selectionIds:{[group.id]:[size.id]}}]})});
+ const receipt=h.call('createOrder',{order:h.order(product,{...extra,items:[{productId:product.id,quantity:2,unitPrice:size.price,selectionIds:{[group.id]:[size.id]}}]})});
  const id='walk-in-web-'+receipt.orderId,invoice={id,sessionId:id,saleChannel:'walk_in',webOrderId:receipt.orderId,checkoutId:crypto.randomUUID(),createdAt:'2026-10-30T20:00:00Z',number:'QA-1',payerName:'Cliente',waiterName:'Pedido web',cashierName:'Jefe',cashierId:'boss-id',cashierRole:'boss',fulfillment:'pickup',tipAmount:0,
   totals:{subtotal:receipt.total,total:receipt.total},payments:[{method:'cash',amount:receipt.total}],items:[{id:'line',item_name:product.name,quantity:2,unit_price:receipt.total/2}]};
  return {h,invoice,receipt};

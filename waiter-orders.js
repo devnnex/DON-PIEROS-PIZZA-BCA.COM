@@ -7,6 +7,7 @@
   const esc=value=>String(value??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
   const money=value=>new Intl.NumberFormat('es-CO',{style:'currency',currency:'COP',maximumFractionDigits:0}).format(Number(value)||0);
   const normalize=value=>String(value??'').normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase();
+  const optionRole=source=>{const key=normalize(source).trim();return /^tamano pizza\b/.test(key)?'size':/^sabor(?:es)? pizza\b/.test(key)?'flavor':'extra';};
   const clone=value=>JSON.parse(JSON.stringify(value));
   const details=()=>window.DonPierosOrderDetails;
   const timeEdits=new Map();
@@ -101,7 +102,15 @@
     const categories=[...new Set(menu.filter(p=>p.available).map(p=>p.category||'Menú'))];
     $('#dw-categories').innerHTML=['',...categories].map(name=>`<button type="button" data-dw-category="${esc(name)}" aria-pressed="${name===category}" class="${name===category?'active':''}">${esc(name||'Todo')}</button>`).join('');
     const rows=menu.filter(p=>p.available&&(!category||p.category===category)&&normalize(p.name+' '+p.description).includes(normalize(query)));
-    $('#dw-products').innerHTML=customChoice()+(rows.map(p=>`<button type="button" class="dw-product" data-dw-product="${esc(p.id)}"><img src="${esc(window.DonPierosImages.resolve(p))}" alt="" loading="lazy" decoding="async"><div><strong>${esc(p.name)}</strong><small>${esc(p.description||p.category)}</small><span>${p.modifiers?.some(g=>g.usePrice)?'Desde ':''}${money(p.price)} <b aria-hidden="true">＋</b></span></div></button>`).join('')||'<p class="dw-empty">No encontramos ese producto en esta categoría.</p>');
+    $('#dw-products').innerHTML=customChoice()+(rows.map(p=>`<button type="button" class="dw-product" data-dw-product="${esc(p.id)}"><img src="${esc(window.DonPierosImages.resolve(p))}" alt="" loading="lazy" decoding="async"><div><strong>${esc(p.name)}</strong><small>${esc(p.description||p.category)}</small><span>${catalogPriceLabel(p)} <b aria-hidden="true">＋</b></span></div></button>`).join('')||'<p class="dw-empty">No encontramos ese producto en esta categoría.</p>');
+  }
+  function catalogPriceLabel(product){
+    const sizes=(product.modifiers||[]).filter(group=>optionRole(group.source)==='size');
+    if(catalog?.pricingMode==='size-total-v1'&&sizes.length){
+      const prices=sizes.map(group=>catalog.toppings.filter(option=>option.available&&option.kind===group.source).map(option=>Number(option.price)||0));
+      return prices.some(options=>!options.length)?'Tamaños no disponibles':'Desde '+money(prices.reduce((sum,options)=>sum+Math.min(...options),0));
+    }
+    return (product.modifiers?.some(group=>group.usePrice)?'Desde ':'')+money(product.price);
   }
   function renderSelection(){if($('#dw-selection')){$('#dw-selection').innerHTML=footer();$('#dw-selection').hidden=!draft?.items.length&&!draft?.version&&!draft?.pending;}}
   function renderAccountRows(){
@@ -198,10 +207,11 @@
     $('#dw-product-body').innerHTML=`<header class="dw-dialog-head"><div><span class="eyebrow">${esc(product.category)}</span><h2 id="dw-product-title">${custom?'Otro producto':esc(product.name)}</h2></div><button type="button" class="dw-close" data-dw-close aria-label="Cerrar">×</button></header>${custom?`<label class="dw-custom-field">Nombre del producto<input id="dw-custom-name" type="text" maxlength="160" required value="${esc(product.name)}" placeholder="Ej.: Postre del día"></label><label class="dw-custom-field">Precio por unidad<input id="dw-custom-price" type="number" min="0" max="10000000" step="1" inputmode="numeric" required value="${existing?Number(product.price):''}" placeholder="Valor en pesos"></label>`:''}<div class="dw-product-options">${(product.modifiers||[]).map(group=>{
       const min=group.required?Math.max(1,Number(group.min)||1):0;
       const single=Number(group.max)===1;
-      const size=single&&/\btama[ñn]o\b/i.test(`${group.source} ${group.name}`);
+      const role=optionRole(group.source),size=role==='size';
       const options=catalog.toppings.filter(option=>option.available&&option.kind===group.source).map(option=>{
-        const surcharge=group.usePrice?Number(option.price)||0:0;
-        const price=size?money(Number(product.price)+surcharge):surcharge?'+'+money(surcharge):'Incluido';
+        const absolute=catalog.pricingMode==='size-total-v1';
+        const surcharge=absolute&&role==='flavor'?0:absolute&&size||group.usePrice?Number(option.price)||0:0;
+        const price=size?money(surcharge+(catalog.pricingMode==='size-total-v1'?0:Number(product.price))):role==='flavor'?'Sin costo':surcharge?'+'+money(surcharge):'Incluido';
         return `<label><input type="${single?'radio':'checkbox'}" name="${esc(group.id)}" value="${esc(option.id)}" ${(ids[group.id]||[]).includes(option.id)?'checked':''}><span>${esc(option.name)}</span><small>${price}</small></label>`;
       }).join('');
       return `<fieldset data-dw-group="${esc(group.id)}" data-min="${min}" data-max="${Number(group.max)||99}"><legend>${esc(group.name)} <small>${min?'Obligatorio':'Opcional'}</small></legend>${options}</fieldset>`;
@@ -246,7 +256,7 @@
   }
   const lineDelivery=line=>line.options?.fulfillment||window.DonPierosPackaging.read(line.notes).fulfillment;
   function productSelection(validate=false){
-    let unitPrice=Number(activeProduct.price),valid=true;const selectionIds={},labels=[];
+    let unitPrice=catalog?.pricingMode==='size-total-v1'&&(activeProduct.modifiers||[]).some(group=>optionRole(group.source)==='size')?0:Number(activeProduct.price),valid=true;const selectionIds={},labels=[];
     if(activeProduct.custom){const price=$('#dw-custom-price').value;unitPrice=Number(price);valid=!!$('#dw-custom-name').value.trim()&&price!==''&&Number.isSafeInteger(unitPrice)&&unitPrice>=0&&unitPrice<=10000000;}
     for(const group of activeProduct.modifiers||[]){
       const field=[...$('#dw-product-body').querySelectorAll('[data-dw-group]')].find(f=>f.dataset.dwGroup===group.id);
@@ -254,7 +264,7 @@
       const complete=ids.length>=Number(field.dataset.min)&&ids.length<=Number(field.dataset.max);
       field.classList.toggle('is-complete',complete&&ids.length>0);if(validate)field.classList.toggle('is-invalid',!complete);
       if(complete)field.classList.remove('is-invalid');if(!complete)valid=false;
-      for(const id of ids){const option=catalog.toppings.find(t=>t.id===id);if(!option){valid=false;continue;}if(group.usePrice)unitPrice+=Number(option.price)||0;
+      for(const id of ids){const option=catalog.toppings.find(t=>t.id===id);if(!option){valid=false;continue;}const role=optionRole(group.source),absolute=catalog.pricingMode==='size-total-v1';if(absolute?role==='size'||role!=='flavor'&&group.usePrice:group.usePrice)unitPrice+=Number(option.price)||0;
         labels.push(group.name.replace(/^elige\s+(?:el\s+)?tamaño/i,'Tamaño')+': '+option.name);}
     }
     const catalogUnitPrice=unitPrice,manual=$('#dw-unit-price')?.value.trim()??'';
@@ -691,7 +701,7 @@
     const menu=window.DonPierosMenuOrder?.products(catalog.products)||catalog.products;
     const categories=[...new Set(menu.filter(p=>p.available).map(p=>p.category))];
     $('#dw-manager-categories').innerHTML=['',...categories].map(name=>`<button type="button" class="${name===category?'active':''}" data-dw-manager-category="${esc(name)}">${esc(name||'Todo')}</button>`).join('');
-    $('#dw-manager-products').innerHTML=(webPick?'':customChoice())+(menu.filter(p=>p.available&&(!category||p.category===category)&&normalize(p.name+' '+p.description).includes(normalize(query))).map(p=>`<button class="dw-product" type="button" data-dw-product="${esc(p.id)}"><img src="${esc(window.DonPierosImages.resolve(p))}" alt="" loading="lazy"><div><strong>${esc(p.name)}</strong><span>${p.modifiers?.some(group=>group.usePrice)?'Desde ':''}${money(p.price)} <b>＋</b></span></div></button>`).join('')||'<p class="dw-empty">No encontramos ese producto en esta categoría.</p>');
+    $('#dw-manager-products').innerHTML=(webPick?'':customChoice())+(menu.filter(p=>p.available&&(!category||p.category===category)&&normalize(p.name+' '+p.description).includes(normalize(query))).map(p=>`<button class="dw-product" type="button" data-dw-product="${esc(p.id)}"><img src="${esc(window.DonPierosImages.resolve(p))}" alt="" loading="lazy"><div><strong>${esc(p.name)}</strong><span>${catalogPriceLabel(p)} <b>＋</b></span></div></button>`).join('')||'<p class="dw-empty">No encontramos ese producto en esta categoría.</p>');
   }
   function chooseIndividualProduct(sessionId){
     if(waiter()||!allowed()||busy)return;

@@ -7,7 +7,7 @@
  */
 
 var APP = {
-  version: "3.21.0-donpieros",
+  version: "3.22.0-donpieros",
   spreadsheetId: "1uzIMd_xhCsICQgdlYcZuEgOfq07XUt9iFCume64LT2E",
   properties: {
     schemaVersion: "DP_SCHEMA_VERSION",
@@ -1993,7 +1993,7 @@ function dpSaveDeliverySector_(payload,user) {
 function dpCatalog_(admin) {
   var cache = CacheService.getScriptCache(), cached = !admin && cache.get('DP_CATALOG');
   if(cached) return JSON.parse(cached);
-  var result={ok:true,revision:PropertiesService.getScriptProperties().getProperty('DP_CATALOG_REVISION') || '0'};
+  var result={ok:true,pricingMode:'size-total-v1',revision:PropertiesService.getScriptProperties().getProperty('DP_CATALOG_REVISION') || '0'};
   ['products','toppings','payments','neighborhoods'].forEach(function(key){
     var rows=dpRows_(key);
     if(key==='neighborhoods'){
@@ -2037,7 +2037,7 @@ function dpSaveCatalog_(payload,user) {
         return {id:dpText_(group.id,50)||'grupo-'+index,name:dpText_(group.name,100)||'Adicionales',source:dpText_(group.source,60)||'Adicional',required:!!group.required,min:min,max:max,usePrice:!!group.usePrice};
       });
     }
-    if(key==='toppings'){saved.kind=dpText_(item.kind,60)||'Adicional';saved.price=dpMoney_(item.price);}
+    if(key==='toppings'){saved.kind=dpText_(item.kind,60)||'Adicional';saved.price=dpOptionRole_(saved.kind)==='flavor'?0:dpMoney_(item.price);}
     if(key==='payments'){saved.account_value=dpText_(item.account_value,160);saved.instructions=dpText_(item.instructions,500);}
     if(key==='neighborhoods')saved.delivery_fee=dpMoney_(item.delivery_fee);
     var rowIndex=-1;
@@ -2084,6 +2084,10 @@ function dpBox_(product,labels) {
   else if(/\bmini\b/.test(text))size='Mini';
   return {size:size,fee:DP_PACKAGING_FEES[size]||0};
 }
+function dpOptionRole_(source) {
+  var key=normalizeSearch_(source).trim();
+  return /^tamano pizza\b/.test(key)?'size':/^sabor(?:es)? pizza\b/.test(key)?'flavor':'extra';
+}
 function dpPriceOrderItems_(lines,catalog,fulfillment,managerPrices) {
   if(!Array.isArray(lines)||!lines.length||lines.length>60)throw new Error('La orden debe contener entre 1 y 60 productos.');
   return lines.map(function(line){
@@ -2091,7 +2095,8 @@ function dpPriceOrderItems_(lines,catalog,fulfillment,managerPrices) {
     if(!product || !product.available)throw new Error('Un producto ya no está disponible. Actualiza la carta.');
     var quantity=Number(line.quantity);
     if(!Number.isInteger(quantity) || quantity<1 || quantity>99)throw new Error('Cantidad inválida.');
-    var unitPrice=dpMoney_(product.price),labels=[],sizeLabels=[],selectionIds=line.selectionIds||{},groupIds=[],selected={};
+    var hasSize=(product.modifiers||[]).some(function(group){return dpOptionRole_(group.source)==='size';});
+    var unitPrice=hasSize?0:dpMoney_(product.price),labels=[],sizeLabels=[],selectionIds=line.selectionIds||{},groupIds=[],selected={};
     (product.modifiers||[]).forEach(function(group){
       groupIds.push(group.id);
       var ids=selectionIds[group.id] || [];
@@ -2103,7 +2108,9 @@ function dpPriceOrderItems_(lines,catalog,fulfillment,managerPrices) {
         var option=catalog.toppings.filter(function(t){return t.id===id && t.available && t.kind===group.source;})[0];
         if(!option)throw new Error('Un adicional ya no está disponible.');
         if(/tamano pizza/.test(normalizeSearch_(group.source)))sizeLabels.push(option.name);
-        var price=group.usePrice ? dpMoney_(option.price) : 0;unitPrice+=price;labels.push(group.name+': '+option.name+(price?' (+$'+price+')':''));
+        var role=dpOptionRole_(group.source);
+        var price=role==='flavor'?0:role==='size'||group.usePrice?dpMoney_(option.price):0;
+        unitPrice+=price;labels.push(group.name+': '+option.name+(price?' ('+(role==='size'?'$':'+$')+price+')':''));
       });
     });
     Object.keys(selectionIds).forEach(function(id){if(groupIds.indexOf(id)<0 && selectionIds[id].length)throw new Error('Las opciones del producto cambiaron. Actualiza la carta.');});
@@ -3533,7 +3540,7 @@ var DP_INITIAL_MENU = {
       "id": "ff1bca87-a7d8-510b-acb5-640b7dda337b",
       "name": "Mini · 27 × 27 cm",
       "kind": "Tamaño pizza especial",
-      "price": 0,
+      "price": 46000,
       "available": true,
       "sort_order": 0,
       "version": 1
@@ -3542,7 +3549,7 @@ var DP_INITIAL_MENU = {
       "id": "bb012fe0-aee3-50d5-a9d1-d834fd80819c",
       "name": "Mediana · 37 × 37 cm",
       "kind": "Tamaño pizza especial",
-      "price": 17000,
+      "price": 63000,
       "available": true,
       "sort_order": 1,
       "version": 1
@@ -3551,7 +3558,7 @@ var DP_INITIAL_MENU = {
       "id": "ca51cab1-731d-5b54-a8b4-e213de76debf",
       "name": "Maxi · 45 × 45 cm",
       "kind": "Tamaño pizza especial",
-      "price": 32000,
+      "price": 78000,
       "available": true,
       "sort_order": 2,
       "version": 1
@@ -3560,7 +3567,7 @@ var DP_INITIAL_MENU = {
       "id": "fe2d2dbc-cac2-5d66-a249-2d90f9a71261",
       "name": "Super maxi · 54 × 54 cm",
       "kind": "Tamaño pizza especial",
-      "price": 50000,
+      "price": 96000,
       "available": true,
       "sort_order": 3,
       "version": 1
@@ -3569,7 +3576,7 @@ var DP_INITIAL_MENU = {
       "id": "e03bc6e3-5541-5a4b-a12d-5442a190fba0",
       "name": "Mini · 27 × 27 cm",
       "kind": "Tamaño pizza sencilla",
-      "price": 0,
+      "price": 43000,
       "available": true,
       "sort_order": 0,
       "version": 1
@@ -3578,7 +3585,7 @@ var DP_INITIAL_MENU = {
       "id": "1c8ba5d5-cdb7-598b-a5e7-e7a04535c3bb",
       "name": "Mediana · 37 × 37 cm",
       "kind": "Tamaño pizza sencilla",
-      "price": 13000,
+      "price": 56000,
       "available": true,
       "sort_order": 1,
       "version": 1
@@ -3587,7 +3594,7 @@ var DP_INITIAL_MENU = {
       "id": "7a18dc02-fa38-5b5e-a263-eafd6c4203a3",
       "name": "Maxi · 45 × 45 cm",
       "kind": "Tamaño pizza sencilla",
-      "price": 32000,
+      "price": 75000,
       "available": true,
       "sort_order": 2,
       "version": 1
@@ -3596,7 +3603,7 @@ var DP_INITIAL_MENU = {
       "id": "0dc6c9b7-3478-5ba0-adca-7065cc0dd301",
       "name": "Super maxi · 54 × 54 cm",
       "kind": "Tamaño pizza sencilla",
-      "price": 45000,
+      "price": 88000,
       "available": true,
       "sort_order": 3,
       "version": 1
@@ -3668,7 +3675,7 @@ var DP_INITIAL_MENU = {
 };
 function dpCombinedPizzaMenu_(catalogProducts) {
   var sizeSource='Tamaño pizza combinada',flavorSource='Sabor pizza combinada';
-  var sizes=[['Pizzeta · 24 × 24 cm',0],['Mini · 27 × 27 cm',14000],['Mediana · 37 × 37 cm',31000],['Maxi · 45 × 45 cm',46000],['Super maxi · 54 × 54 cm',64000]];
+  var sizes=[['Pizzeta · 24 × 24 cm',32000],['Mini · 27 × 27 cm',46000],['Mediana · 37 × 37 cm',63000],['Maxi · 45 × 45 cm',78000],['Super maxi · 54 × 54 cm',96000]];
   var toppings=sizes.map(function(size,index){return {id:'a922fe01-92f2-4d01-87ca-'+String(index+1).padStart(12,'0'),name:size[0],kind:sizeSource,price:size[1],available:true,sort_order:index,version:1};});
   var flavors=Object.create(null),flavorIndex=0;
   (catalogProducts||DP_INITIAL_MENU.products).forEach(function(product){

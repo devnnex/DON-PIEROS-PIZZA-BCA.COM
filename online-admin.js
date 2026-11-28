@@ -643,6 +643,7 @@
       void loadCatalog();
     }finally{button.disabled=false;}
   }
+  const optionRole=source=>{const key=normalize(source).trim();return /^tamano pizza\b/.test(key)?'size':/^sabor(?:es)? pizza\b/.test(key)?'flavor':'extra';};
   function renderCatalog(){
     $('#webmenu').dataset.catalogKind=catalogKind;
     $('#dp-neighborhood-filter').hidden=catalogKind!=='neighborhoods';
@@ -665,7 +666,8 @@
     }
     const card=item=>{
       const neighborhood=catalogKind==='neighborhoods';
-      const price=catalogKind==='products'||catalogKind==='toppings'?money(item.price):neighborhood?money(item.delivery_fee):esc(item.account_value||'Sin dato de cuenta');
+      const role=catalogKind==='toppings'?optionRole(item.kind):'';
+      const price=role==='flavor'?'Sin costo':role==='size'?money(item.price)+' <small>por pizza</small>':role==='extra'?(Number(item.price)?'+'+money(item.price):'Sin costo'):catalogKind==='products'?money(item.price):neighborhood?money(item.delivery_fee):esc(item.account_value||'Sin dato de cuenta');
       return `<article class="dp-menu-card ${item.available?'':'dp-menu-unavailable'}${neighborhood?' dp-neighborhood-card':''}">
         ${catalogKind==='products'?`<img src="${esc(window.DonPierosImages.resolve(item))}" alt="${esc(item.name)}" loading="lazy">`:''}
         <div>${neighborhood?neighborhoodBadge(item):`<small>${esc(item.category||item.kind||'')}</small>`}
@@ -676,7 +678,17 @@
           <button class="ghost" data-dp-edit="${esc(item.id)}">Editar</button><button class="ghost" data-dp-delete="${esc(item.id)}">Eliminar</button>
         </footer></article>`;
     };
-    if(catalogKind==='neighborhoods'&&Array.isArray(catalog.deliverySectors)){
+    if(catalogKind==='toppings'){
+      $('#dp-catalog-list').innerHTML=(catalog.pricingMode==='size-total-v1'?'':'<p class="dp-pricing-notice" role="status">Para activar el precio completo por tamaño, publica Apps Script 3.22.0 conservando la URL actual. Mientras tanto, los pedidos mantienen el cálculo compatible con el servidor anterior.</p>')+[
+        ['size','Tamaños','Precio completo de la pizza. No se suma al valor «Desde».'],
+        ['flavor','Sabores','Incluidos en la pizza, sin costo adicional.'],
+        ['extra','Adicionales','Opciones con cobro extra, separadas de los sabores.']
+      ].map(([role,title,copy])=>{
+        const entries=rows.filter(item=>optionRole(item.kind)===role);
+        const kinds=[...new Set(entries.map(item=>item.kind))];
+        return `<section class="dp-option-section dp-option-section--${role}" data-option-role="${role}"><header><h3>${title} <span>${entries.length}</span></h3><p>${copy}</p></header>${kinds.map(kind=>`<section class="dp-option-group"><h4>${esc(kind)}</h4><div class="dp-menu-grid">${entries.filter(item=>item.kind===kind).map(card).join('')}</div></section>`).join('')||`<p class="dp-option-empty">${role==='extra'?'No hay adicionales configurados.':'No hay opciones configuradas.'}</p>`}</section>`;
+      }).join('');
+    }else if(catalogKind==='neighborhoods'&&Array.isArray(catalog.deliverySectors)){
       const custom=rows.filter(item=>!item.delivery_sector);
       const sectors=catalog.deliverySectors.filter(item=>(sector===''||item.id===Number(sector))&&
         (!terms.length||rows.some(row=>row.delivery_sector===item.id)));
@@ -684,7 +696,7 @@
         `<section class="dp-category-section"><h3>Barrios adicionales</h3><div class="dp-menu-grid">${custom.map(card).join('')}</div></section>`:'');
       return;
     }
-    $('#dp-catalog-list').innerHTML=rows.length?(catalogKind==='products'?categories.filter(c=>rows.some(p=>p.category===c)).map(c=>`<section class="dp-category-section"><h3>${esc(c)} <small>${rows.filter(p=>p.category===c).length}</small></h3><div class="dp-menu-grid">${rows.filter(p=>p.category===c).map(card).join('')}</div></section>`).join(''):`<div class="dp-menu-grid">${rows.map(card).join('')}</div>`):'<div class="dp-empty">Sin registros. Agrega el primero para comenzar.</div>';
+    if(catalogKind!=='toppings')$('#dp-catalog-list').innerHTML=rows.length?(catalogKind==='products'?categories.filter(c=>rows.some(p=>p.category===c)).map(c=>`<section class="dp-category-section"><h3>${esc(c)} <small>${rows.filter(p=>p.category===c).length}</small></h3><div class="dp-menu-grid">${rows.filter(p=>p.category===c).map(card).join('')}</div></section>`).join(''):`<div class="dp-menu-grid">${rows.map(card).join('')}</div>`):'<div class="dp-empty">Sin registros. Agrega el primero para comenzar.</div>';
     $$('[data-dp-edit]').forEach(button=>{const id=button.dataset.dpEdit;if(!pendingAvailability.has(id)&&!catalogWrites.get(catalogKind+':'+id)?.pending)return;const card=button.closest('.dp-menu-card');card.setAttribute('aria-busy','true');card.querySelectorAll('button').forEach(control=>{control.disabled=true;});});
   }
   async function toggleAvailability(button){
@@ -707,10 +719,10 @@
   function openItem(item){
     if(item&&catalogWrites.get(catalogKind+':'+item.id)?.pending)return;
     if(!catalog)return notify('Primero conecta y carga el menú.',true);editItem=item||{id:crypto.randomUUID(),version:0};removeImage=false;
-    $('#dp-item-title').textContent=(item?'Editar ':'Agregar ')+({products:'producto',toppings:'adicional',payments:'medio de pago',neighborhoods:'barrio'})[catalogKind];
+    $('#dp-item-title').textContent=(item?'Editar ':'Agregar ')+({products:'producto',toppings:'tamaño, sabor o adicional',payments:'medio de pago',neighborhoods:'barrio'})[catalogKind];
     let fields=field('name','Nombre',item?.name||'','text','required maxlength="120"');
-    if(catalogKind==='products')fields+=categoryField(item?.category)+field('price','Precio de venta',item?.price||0,'number','required min="0" step="1"')+`<label>Descripción<textarea name="description" maxlength="1000">${esc(item?.description||'')}</textarea></label>`+field('badge','Etiqueta (opcional)',item?.badge||'')+`<div class="dp-image-editor"><img id="dp-image-preview" src="${esc(window.DonPierosImages.resolve(item||{}))}" alt="Vista previa"><div class="dp-image-heading"><strong>Fotografía del producto</strong><span id="dp-image-file" role="status">${item?.image_url?'Imagen guardada':'Imagen de referencia'}</span></div><input id="dp-product-image" name="image" type="file" accept="image/png,image/jpeg,image/webp" hidden><div class="dp-image-actions"><button class="dp-upload-image" type="button" id="dp-select-image" aria-controls="dp-product-image" aria-describedby="dp-image-hint"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 16V4m-4 4 4-4 4 4M4 15v4a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1v-4"/></svg>Subir imagen</button><button class="ghost" type="button" id="dp-remove-image">Quitar imagen</button></div><small id="dp-image-hint">JPG, PNG o WebP · hasta 5 MB. La foto propia reemplaza la de referencia.</small></div><label class="dp-check"><input type="checkbox" name="featured" ${item?.featured?'checked':''}> Destacado</label><details><summary>Opciones del producto: tamaños y adicionales</summary><p>Primero crea adicionales con un grupo (por ejemplo Tamaño o Extra). Agrega los grupos que este producto podrá elegir.</p><div id="dp-modifier-list"></div><button class="ghost" type="button" id="dp-add-modifier">＋ Grupo de opciones</button></details>`;
-    if(catalogKind==='toppings')fields+=field('kind','Grupo de opciones',item?.kind||'Extra','text','required maxlength="60" list="dp-option-groups"')+field('price','Valor que se suma al precio base',item?.price||0,'number','required min="0" step="1"');
+    if(catalogKind==='products')fields+=categoryField(item?.category)+field('price','Precio de venta',item?.price||0,'number','required min="0" step="1"')+`<label>Descripción<textarea name="description" maxlength="1000">${esc(item?.description||'')}</textarea></label>`+field('badge','Etiqueta (opcional)',item?.badge||'')+`<div class="dp-image-editor"><img id="dp-image-preview" src="${esc(window.DonPierosImages.resolve(item||{}))}" alt="Vista previa"><div class="dp-image-heading"><strong>Fotografía del producto</strong><span id="dp-image-file" role="status">${item?.image_url?'Imagen guardada':'Imagen de referencia'}</span></div><input id="dp-product-image" name="image" type="file" accept="image/png,image/jpeg,image/webp" hidden><div class="dp-image-actions"><button class="dp-upload-image" type="button" id="dp-select-image" aria-controls="dp-product-image" aria-describedby="dp-image-hint"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 16V4m-4 4 4-4 4 4M4 15v4a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1v-4"/></svg>Subir imagen</button><button class="ghost" type="button" id="dp-remove-image">Quitar imagen</button></div><small id="dp-image-hint">JPG, PNG o WebP · hasta 5 MB. La foto propia reemplaza la de referencia.</small></div><label class="dp-check"><input type="checkbox" name="featured" ${item?.featured?'checked':''}> Destacado</label><details><summary>Opciones del producto: tamaños, sabores y adicionales</summary><p>Crea los tamaños, sabores o adicionales en su grupo y agrega aquí los que este producto podrá elegir. Los tamaños definen el precio de la pizza y los sabores están incluidos.</p><div id="dp-modifier-list"></div><button class="ghost" type="button" id="dp-add-modifier">＋ Grupo de opciones</button></details>`;
+    if(catalogKind==='toppings')fields+=field('kind','Grupo de opciones',item?.kind||'Extra','text','required maxlength="60" list="dp-option-groups"')+'<div id="dp-option-price-field"></div>';
     if(catalogKind==='payments')fields+=field('account_value','Cuenta, llave o número (opcional)',item?.account_value||'')+`<label>Instrucciones<textarea name="instructions" maxlength="500">${esc(item?.instructions||'')}</textarea></label>`;
     if(catalogKind==='neighborhoods')fields+=field('delivery_fee','Valor del domicilio',item?.delivery_fee||0,'number','required min="0" step="1"');
     fields+=field('sort_order','Orden en la carta',item?.sort_order||0,'number','step="1"')+`<label class="dp-check"><input type="checkbox" name="available" ${item?.available!==false?'checked':''}> Disponible / visible</label>`;
@@ -724,13 +736,30 @@
       $('#dp-remove-image').onclick=()=>{removeImage=true;$('#dp-item-form').image.value='';if(previewUrl){URL.revokeObjectURL(previewUrl);previewUrl='';}$('#dp-image-file').textContent='Imagen de referencia';$('#dp-image-preview').src=window.DonPierosImages.example({name:$('#dp-item-form').elements.namedItem('name').value,category:$('#dp-item-form').category.value});};
       $('#dp-item-form').image.onchange=e=>{const file=e.target.files?.[0];if(!file)return;if(previewUrl)URL.revokeObjectURL(previewUrl);previewUrl=URL.createObjectURL(file);$('#dp-image-preview').src=previewUrl;$('#dp-image-file').textContent=file.name;removeImage=false;};
     }
+    if(catalogKind==='toppings'){
+      const form=$('#dp-item-form');let previousRole='';
+      const refreshPrice=()=>{
+        const role=optionRole(form.kind.value),input=form.elements.namedItem('price');
+        const value=role==='flavor'?0:input?.value??item?.price??0;
+        if(role===previousRole)return;previousRole=role;
+        $('#dp-option-price-field').innerHTML=field('price',role==='size'?'Precio completo de la pizza en este tamaño':role==='flavor'?'Sabor incluido · Sin costo':'Precio del adicional (se suma al pedido)',value,'number','required min="0" step="1"'+(role==='flavor'?' readonly':''));
+      };
+      form.kind.addEventListener('input',refreshPrice);refreshPrice();
+    }
     $('#dp-item-dialog').showModal();
   }
   function addModifier(group={}){
     if($('#dp-modifier-list').children.length>=12)return;
     const wrapper=document.createElement('div');wrapper.className='dp-modifier';wrapper.dataset.groupId=group.id||crypto.randomUUID();
-    wrapper.innerHTML=field('group_name','Nombre del selector',group.name||'Elige tus adicionales','text','required')+field('group_source','Grupo de adicionales',group.source||'Extra','text','required list="dp-option-groups"')+field('group_min','Mínimo',group.min||0,'number','min="0" max="30"')+field('group_max','Máximo',group.max||1,'number','min="1" max="30"')+`<label class="dp-check"><input name="group_required" type="checkbox" ${group.required?'checked':''}> Obligatorio</label><label class="dp-check"><input name="group_price" type="checkbox" ${group.usePrice!==false?'checked':''}> Sumar precio del adicional</label><button class="ghost" type="button">Quitar grupo</button>`;
+    wrapper.innerHTML=field('group_name','Nombre del selector',group.name||'Elige tus adicionales','text','required')+field('group_source','Grupo de opciones',group.source||'Extra','text','required list="dp-option-groups"')+field('group_min','Mínimo',group.min||0,'number','min="0" max="30"')+field('group_max','Máximo',group.max||1,'number','min="1" max="30"')+`<label class="dp-check"><input name="group_required" type="checkbox" ${group.required?'checked':''}> Obligatorio</label><label class="dp-check"><input name="group_price" type="checkbox" ${group.usePrice!==false?'checked':''}> Sumar precio del adicional</label><button class="ghost" type="button">Quitar grupo</button>`;
     wrapper.querySelector('button').onclick=()=>wrapper.remove();$('#dp-modifier-list').append(wrapper);
+    const updateRole=()=>{
+      const role=optionRole(wrapper.querySelector('[name=group_source]').value),input=wrapper.querySelector('[name=group_price]');
+      input.disabled=role!=='extra';
+      if(role!=='extra')input.checked=role==='size';
+      input.parentElement.lastChild.textContent=role==='size'?' Usar precio completo del tamaño':role==='flavor'?' Sabores incluidos, sin costo':' Sumar precio del adicional';
+    };
+    wrapper.querySelector('[name=group_source]').addEventListener('input',updateRole);updateRole();
   }
 
   async function uploadImage(file){
@@ -754,7 +783,7 @@
         item.modifiers=$$('.dp-modifier').map(group=>({id:group.dataset.groupId,name:group.querySelector('[name=group_name]').value,source:group.querySelector('[name=group_source]').value,min:Number(group.querySelector('[name=group_min]').value),max:Number(group.querySelector('[name=group_max]').value),required:group.querySelector('[name=group_required]').checked,usePrice:group.querySelector('[name=group_price]').checked}));
         if(removeImage){item.image_url='';item.image_path='';}
       }
-      if(kind==='toppings'){item.kind=form.kind.value.trim();item.price=Number(form.price.value);}
+      if(kind==='toppings'){item.kind=form.kind.value.trim();item.price=optionRole(item.kind)==='flavor'?0:Number(form.price.value);}
       if(kind==='payments'){item.account_value=form.account_value.value;item.instructions=form.instructions.value;}
       if(kind==='neighborhoods')item.delivery_fee=Number(form.delivery_fee.value);
       const image=kind==='products'?form.image.files?.[0]:null;

@@ -211,12 +211,14 @@
     showOverlay('availability');
   }
 
-  function buildModifiers(definitions, toppingRows) {
+  function buildModifiers(definitions, toppingRows, absoluteSizePrices = true) {
     if (!Array.isArray(definitions)) return [];
     return definitions.map(definition => {
-      const options = toppingRows.filter(item => item.available !== false && item.kind === definition.source).map(item => option(item.id, item.name, definition.usePrice ? Number(item.price || 0) : 0));
+      const source = String(definition.source || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').trim().toLowerCase();
+      const pricingRole = /^tamano pizza\b/.test(source) ? 'size' : /^sabor(?:es)? pizza\b/.test(source) ? 'flavor' : 'extra';
+      const options = toppingRows.filter(item => item.available !== false && item.kind === definition.source).map(item => option(item.id, item.name, absoluteSizePrices && pricingRole === 'flavor' ? 0 : absoluteSizePrices && pricingRole === 'size' || definition.usePrice ? Number(item.price || 0) : 0));
       return group(definition.id, definition.name, definition.max === 1 ? 'single' : 'multiple', options, {
-        source:definition.source,required:Boolean(definition.required), min:Number(definition.min || 0), max:Number(definition.max || 99)
+        source:definition.source,pricingRole,absoluteSizePrices,required:Boolean(definition.required), min:Number(definition.min || 0), max:Number(definition.max || 99)
       });
     });
   }
@@ -245,7 +247,7 @@
     return { description, modifiers: groups };
   }
 
-  function applyStoreData(data) {
+  function applyStoreData(data, absoluteSizePrices = data.pricingMode === 'size-total-v1') {
       if(!Array.isArray(data))data=[{data:data.products},{data:data.toppings},{data:data.payments},{data:data.neighborhoods}];
       const [productResult,toppingResult,paymentResult,neighborhoodResult] = data;
       const toppingRows = toppingResult.data || [];
@@ -253,7 +255,7 @@
       products = (productResult.data || []).map(row => ({
         id:row.id,name:row.name,category:row.category,price:Number(row.price),image:window.DonPierosImages.resolve(row),isExampleImage:!window.DonPierosImages.hasOwn(row),
         badge:row.badge,featured:row.featured,available:row.available,sort_order:row.sort_order,
-        ...clientProductDetails(row,buildModifiers(row.modifiers,toppingRows))
+        ...clientProductDetails(row,buildModifiers(row.modifiers,toppingRows,absoluteSizePrices))
       }));
       paymentMethods = (paymentResult.data || []).filter(item => item.available !== false);
       neighborhoods = (neighborhoodResult.data || []).filter(item => item.available !== false);
@@ -261,7 +263,7 @@
       state.cart.forEach(item => {
         const live = products.find(product => product.id === item.productId);
         if (!live) return;
-        const price = live.price + (live.modifiers || []).reduce((sum,modifier) => sum + (item.selections?.[modifier.id] || []).reduce((value,id) => value + (modifier.options.find(option => option.id === id)?.price || 0),0),0);
+        const price = productUnitPrice(live, item.selections);
         if (item.unitPrice !== price) { pricesChanged = true; item.unitPrice = price; }
         item.productSnapshot = live;
       });
@@ -286,7 +288,7 @@
     try {
       const result = fast?.loadCatalog ? await fast.loadCatalog({force}) : await window.DonPierosServices.api('dp_get_catalog');
       const data = [{data:result.products},{data:result.toppings},{data:result.payments},{data:result.neighborhoods}];
-      state.catalogReady = true; applyStoreData(data);if(connection)connection.hidden=true;
+      state.catalogReady = true; applyStoreData(data,result.pricingMode === 'size-total-v1');if(connection)connection.hidden=true;
     } catch(error) {
       if(connection){connection.hidden=false;connection.innerHTML='La carta sigue visible. Conéctate para verificar precios y disponibilidad. <button type="button" data-retry-catalog>Reintentar</button>';}
       else if(showError)toast('Carta pendiente de conexión',error.message);
@@ -317,12 +319,25 @@
     root.innerHTML = list.map(product => `<article class="product-card ${product.available === false ? 'sold-out' : ''}" data-product="${escapeHtml(product.id)}" tabindex="0" aria-label="${escapeHtml(product.name)}${product.available === false ? ', agotado' : ''}">
       <button class="favorite" data-favorite="${escapeHtml(product.id)}" aria-pressed="${favoriteIds.has(product.id)}" aria-label="Guardar ${escapeHtml(product.name)}">${favoriteIds.has(product.id)?'♥':'♡'}</button>
       <div class="product-image"><img src="${escapeHtml(fast.imageUrl(product.image))}" alt="${escapeHtml(product.name)}" loading="lazy">${product.isExampleImage ? '<small class="example-photo-label">Foto de referencia</small>' : ''}${product.badge ? `<span class="product-badge">${escapeHtml(product.badge)}</span>` : ''}${product.available === false ? '<span class="sold-label">Agotado</span>' : ''}</div>
-      <div class="product-copy"><h3>${escapeHtml(product.name)}</h3><p>${escapeHtml(product.description)}</p><div class="product-foot"><strong>${(product.modifiers || []).some(group => group.options.some(option => option.price > 0)) ? "Desde " : ""}${money(product.price)}</strong><button class="add" ${product.available === false ? 'disabled' : ''} data-add="${escapeHtml(product.id)}" aria-label="Personalizar ${escapeHtml(product.name)}">+</button></div></div>
+      <div class="product-copy"><h3>${escapeHtml(product.name)}</h3><p>${escapeHtml(product.description)}</p><div class="product-foot"><strong>${productPriceLabel(product)}</strong><button class="add" ${product.available === false ? 'disabled' : ''} data-add="${escapeHtml(product.id)}" aria-label="Personalizar ${escapeHtml(product.name)}">+</button></div></div>
     </article>`).join('');
   }
 
   function defaultSelections(product) { const values = {}; (product.modifiers || []).forEach(modifier => { values[modifier.id] = modifier.automaticOptionId ? [modifier.automaticOptionId] : []; }); return values; }
-  function selectedUnitPrice() { return state.active ? state.active.price + (state.active.modifiers || []).reduce((sum,modifier) => sum + (state.selections[modifier.id] || []).reduce((groupSum,id) => groupSum + (modifier.options.find(item => item.id === id)?.price || 0),0),0) : 0; }
+  function productUnitPrice(product, selections = {}) {
+    const modifiers = product.modifiers || [];
+    const base = modifiers.some(modifier => modifier.pricingRole === 'size' && modifier.absoluteSizePrices !== false) ? 0 : product.price;
+    return modifiers.reduce((sum,modifier) => sum + (selections?.[modifier.id] || []).reduce((value,id) => value + (modifier.options.find(option => option.id === id)?.price || 0),0),base);
+  }
+  function productPriceLabel(product) {
+    const sizes = (product.modifiers || []).filter(modifier => modifier.pricingRole === 'size' && modifier.absoluteSizePrices !== false);
+    if (sizes.length) {
+      if (sizes.some(modifier => !modifier.options.length)) return 'Tamaños no disponibles';
+      return 'Desde ' + money(sizes.reduce((sum,modifier) => sum + Math.min(...modifier.options.map(option => option.price)),0));
+    }
+    return ((product.modifiers || []).some(modifier => modifier.options.some(option => option.price > 0)) ? 'Desde ' : '') + money(product.price);
+  }
+  function selectedUnitPrice() { return state.active ? productUnitPrice(state.active, state.selections) : 0; }
   function groupIsComplete(modifier) { return !modifier.required || (state.selections[modifier.id] || []).length >= (modifier.min || 1); }
   function firstMissingGroup() { return (state.active?.modifiers || []).find(modifier => !groupIsComplete(modifier)); }
   function optionLabel(item) { return Object.values(item.selectionLabels || {}).flat().join(' · ') || 'Preparación original'; }
@@ -345,14 +360,13 @@
   }
   function renderProductDetail() {
     const product = state.active; if (!product) return;
-    const modifiers = (product.modifiers || []).filter(modifier => !modifier.automaticOptionId || (state.selections[modifier.id] || []).some(id => id !== modifier.automaticOptionId)).map(modifier => `<fieldset class="modifier" data-modifier="${escapeHtml(modifier.id)}" tabindex="-1"><legend>${escapeHtml(modifier.name)}<small class="requirement-badge ${modifier.required && !groupIsComplete(modifier) ? 'is-pending' : ''}">${modifier.required ? 'Obligatorio' : `Opcional${modifier.max ? ` · Máx. ${modifier.max}` : ''}`}</small></legend>${modifier.options.map(item => {
+    const modifiers = (product.modifiers || []).filter(modifier => !modifier.automaticOptionId || (state.selections[modifier.id] || []).some(id => id !== modifier.automaticOptionId)).map(modifier => `<fieldset class="modifier modifier--${modifier.pricingRole}" data-modifier="${escapeHtml(modifier.id)}" tabindex="-1"><legend><span>${escapeHtml(modifier.name)}</span><small class="requirement-badge ${modifier.required && !groupIsComplete(modifier) ? 'is-pending' : ''}">${modifier.required ? 'Obligatorio' : `Opcional${modifier.max ? ` · Máx. ${modifier.max}` : ''}`}</small></legend><p class="modifier-help">${modifier.pricingRole === 'size' ? 'Elige el tamaño. Cada opción muestra el precio de la pizza.' : modifier.pricingRole === 'flavor' ? 'Sabores incluidos · Sin costo adicional.' : 'Opciones adicionales · El valor indicado se suma al pedido.'}</p><div class="modifier-options">${modifier.options.map(item => {
       const checked = (state.selections[modifier.id] || []).includes(item.id);
-      const size=modifier.type==='single'&&/\btama[ñn]o\b/i.test(`${modifier.source} ${modifier.name}`);
-      const price=size?money(product.price+item.price):item.price?`+${money(item.price)}`:'Incluido';
-      return `<label class="option"><span><input type="${modifier.type === 'single' ? 'radio' : 'checkbox'}" name="${escapeHtml(modifier.id)}" value="${escapeHtml(item.id)}" data-group="${escapeHtml(modifier.id)}" ${checked ? 'checked' : ''}>${escapeHtml(item.name)}</span><em>${price}</em></label>`;
-    }).join('')}</fieldset>`).join('');
+      const price=modifier.pricingRole==='size'?money(item.price+(modifier.absoluteSizePrices===false?product.price:0)):item.price?`+${money(item.price)}`:'Incluido';
+      return `<label class="option"><span><input type="${modifier.type === 'single' ? 'radio' : 'checkbox'}" name="${escapeHtml(modifier.id)}" value="${escapeHtml(item.id)}" data-group="${escapeHtml(modifier.id)}" ${checked ? 'checked' : ''}>${escapeHtml(item.name)}</span>${modifier.pricingRole === 'flavor' ? '' : `<em>${price}</em>`}</label>`;
+    }).join('')}</div></fieldset>`).join('');
     const complete = !firstMissingGroup();
-    $('#product-detail').innerHTML = `<div class="detail-content"><div class="detail-photo"><img src="${escapeHtml(fast.imageUrl(product.image))}" alt="${escapeHtml(product.name)}">${product.isExampleImage ? '<small class="example-photo-label">Foto de referencia</small>' : ''}</div><div class="detail-head"><div><h2 id="product-title">${escapeHtml(product.name)}</h2><p>${escapeHtml(product.description)}</p></div><strong>${(product.modifiers || []).some(group => group.options.some(option => option.price > 0)) ? "Desde " : ""}${money(product.price)}</strong></div><div class="modifier-list">${modifiers}<p class="dp-pack-note" id="detail-packaging"></p><div class="qty-block"><div><strong>Cantidad</strong><small>¿Cuántos quieres?</small></div>${quantityMarkup(state.quantity)}</div></div></div><div class="sticky-action"><button id="add-product" class="${complete ? '' : 'is-disabled'}" aria-disabled="${!complete}">${state.editingKey ? 'Actualizar pedido' : 'Agregar al pedido'} · <span id="detail-total">${money(selectedUnitPrice() * state.quantity)}</span></button></div>`;
+    $('#product-detail').innerHTML = `<div class="detail-content"><div class="detail-photo"><img src="${escapeHtml(fast.imageUrl(product.image))}" alt="${escapeHtml(product.name)}">${product.isExampleImage ? '<small class="example-photo-label">Foto de referencia</small>' : ''}</div><div class="detail-head"><div><h2 id="product-title">${escapeHtml(product.name)}</h2><p>${escapeHtml(product.description)}</p></div><strong>${productPriceLabel(product)}</strong></div><div class="modifier-list">${modifiers}<p class="dp-pack-note" id="detail-packaging"></p><div class="qty-block"><div><strong>Cantidad</strong><small>¿Cuántos quieres?</small></div>${quantityMarkup(state.quantity)}</div></div></div><div class="sticky-action"><button id="add-product" class="${complete ? '' : 'is-disabled'}" aria-disabled="${!complete}">${state.editingKey ? 'Actualizar pedido' : 'Agregar al pedido'} · <span id="detail-total">${money(selectedUnitPrice() * state.quantity)}</span></button></div>`;
     refreshDetailTotal();
   }
   function refreshDetailTotal() {

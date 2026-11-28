@@ -35,7 +35,7 @@ test('cajas por tamaño: servidor calcula cantidad, conserva recibo y no cobra e
  for(const option of catalog.toppings.filter(t=>t.kind===sizeGroup.source))for(const fulfillment of ['pickup','delivery','dinein']){
   const fee=/Maxi/i.test(option.name)?4000:2000;
   const order=h.order(pizza,{fulfillment,address:'Calle 10 numero 20',neighborhood:'Barrio nuevo',packagingFee:0,
-   items:[{productId:pizza.id,quantity:3,unitPrice:pizza.price+option.price,packagingUnitFee:0,selectionIds:{[sizeGroup.id]:[option.id]}}]});
+   items:[{productId:pizza.id,quantity:3,unitPrice:option.price,packagingUnitFee:0,selectionIds:{[sizeGroup.id]:[option.id]}}]});
   const result=h.call('createOrder',{order});assert.equal(result.ok,true,result.error);
   assert.equal(result.packagingFee,fulfillment==='dinein'?0:fee*3);
   assert.equal(result.total,result.subtotal+result.packagingFee);
