@@ -7,7 +7,7 @@
  */
 
 var APP = {
-  version: "3.23.0-donpieros",
+  version: "3.24.0-donpieros",
   spreadsheetId: "1uzIMd_xhCsICQgdlYcZuEgOfq07XUt9iFCume64LT2E",
   properties: {
     schemaVersion: "DP_SCHEMA_VERSION",
@@ -1800,6 +1800,7 @@ function dpEnsureSheets_(spreadsheet) {
   });
   dpSeedInitialMenu_(spreadsheet);
   dpSeedCombinedPizza_(spreadsheet);
+  dpSyncCombinedChicken_(spreadsheet);
   dpPrioritizeCombinedPizza_(spreadsheet);
 }
 
@@ -1884,16 +1885,18 @@ function dpFindTableRow_(key,id) {
 function dpProductEditCatalog_(productId) {
   var found=dpFindTableRow_('products',String(productId||''));
   var products=found?dpObjects_('products',[found.cells]):[];
-  // Read current prices/options, including direct edits, without payments,
-  // neighborhoods, other products, or the public catalog cache.
-  return {products:products,toppings:products.length&&products[0].modifiers.length?dpRows_('toppings'):[]};
+  if(products.some(function(product){return (product.modifiers||[]).some(function(group){return DonPierosCombinedPricing.isCombined(group.source);});}))products=dpRows_('products');
+  // Combined pizzas also need the flavor categories from the complete menu.
+  // Other products retain the small read, without payments or neighborhoods.
+  return {products:products,toppings:products.some(function(product){return product.modifiers.length;})?dpRows_('toppings'):[]};
 }
 
 function dpStaffOrderCatalog_(lines){
   var ids={};(Array.isArray(lines)?lines:[]).forEach(function(line){if(line&&line.productId)ids[String(line.productId)]=true;});
-  var keys=Object.keys(ids),products=[];
+  var keys=Object.keys(ids),products=[],allProducts=null;
   if(keys.length<=4)keys.forEach(function(id){var found=dpFindTableRow_('products',id);if(found)products=products.concat(dpObjects_('products',[found.cells]));});
-  else products=dpRows_('products').filter(function(item){return ids[item.id];});
+  else {allProducts=dpRows_('products');products=allProducts.filter(function(item){return ids[item.id];});}
+  if(products.some(function(product){return (product.modifiers||[]).some(function(group){return DonPierosCombinedPricing.isCombined(group.source);});}))products=allProducts||dpRows_('products');
   return {products:products,toppings:products.some(function(item){return item.modifiers.length;})?dpRows_('toppings'):[]};
 }
 
@@ -1996,6 +1999,7 @@ function dpCatalog_(admin) {
   var result={ok:true,pricingMode:'size-total-v1',revision:PropertiesService.getScriptProperties().getProperty('DP_CATALOG_REVISION') || '0'};
   ['products','toppings','payments','neighborhoods'].forEach(function(key){
     var rows=dpRows_(key);
+    if(key==='toppings')result.combinedChickenFlavorKnown=rows.some(function(option){return normalizeSearch_(option.kind)==='sabor pizza combinada'&&/^(solo pollo|pollo solo|pollo)$/.test(normalizeSearch_(option.name));});
     if(key==='neighborhoods'){
       var rates=dpDeliveryRates_();
       rows=dpDeliveryNeighborhoods_(rows,rates);
@@ -2044,6 +2048,7 @@ function dpSaveCatalog_(payload,user) {
     for(var i=1;i<values.length;i++)if(String(values[i][0])===saved.id){rowIndex=i+1;break;}
     var cells=definition.headers.map(function(header){var value=saved[header];return dpCell_(header==='modifiers'?JSON.stringify(value):value==null?'':value);});
     sheet.getRange(rowIndex>0?rowIndex:sheet.getLastRow()+1,1,1,cells.length).setValues([cells]);
+    if(key==='products')dpSyncCombinedChicken_(getSpreadsheet_());
     dpInvalidateCatalog_();appendAudit_('WEB_MENU_SAVE',saved.id,user.full_name,'OK',key+': '+saved.name);
     return {ok:true,item:saved};
   });
@@ -2089,9 +2094,10 @@ var DonPierosCombinedPricing = (function () {
   function key(value) {
     return String(value || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').trim().toLowerCase();
   }
-  function flavorName(value) { return key(value).replace(/^pizza\s+/, ''); }
+  function flavorName(value) { return key(value).replace(/^(?:pizza|pizzeta|porcion)\s+/, '').replace(/^(?:pollo solo|pollo)$/, 'solo pollo'); }
   function isSpecial(name, toppings, products) {
     var flavor = flavorName(name);
+    if (flavor === 'solo pollo') return false;
     if ((products || []).some(function (product) {
       return key(product.category) === 'pizzas especiales' && flavorName(product.name) === flavor;
     })) return true;
@@ -2110,6 +2116,16 @@ var DonPierosCombinedPricing = (function () {
     });
   }
   function isCombined(source) { return key(source) === 'tamano pizza combinada'; }
+  function withChickenFlavor(catalog) {
+    if (catalog.combinedChickenFlavorKnown) return catalog;
+    var products = catalog.products || [], toppings = catalog.toppings || [];
+    var chicken = products.some(function (product) {
+      return product.available !== false && /pizza|pizzeta|porcion/.test(key(product.category)) && flavorName(product.name) === 'solo pollo';
+    });
+    if (!chicken || toppings.some(function (option) { return key(option.kind) === 'sabor pizza combinada' && flavorName(option.name) === 'solo pollo'; })) return catalog;
+    var option = {id:'af131514-6ec1-4cac-9bd8-d7ad60e09397',name:'Solo pollo',kind:'Sabor pizza combinada',price:0,available:true,sort_order:Math.max.apply(null,[0].concat(toppings.map(function (item) { return Number(item.sort_order) || 0; })))+1,version:1};
+    return Object.assign({},catalog,{toppings:toppings.concat([option])});
+  }
   function price(group, option, groups, selections, toppings, products) {
     if (!isCombined(group.source)) return Number(option.price) || 0;
     var size = key(option.name).split(/[·×]/)[0].trim();
@@ -2119,7 +2135,7 @@ var DonPierosCombinedPricing = (function () {
     if (!Object.prototype.hasOwnProperty.call(simple, size)) return Number(option.price) || 0;
     return (hasSpecial(groups, selections, toppings, products) ? special : simple)[size];
   }
-  return {isSpecial:isSpecial, hasSpecial:hasSpecial, isCombined:isCombined, price:price};
+  return {isSpecial:isSpecial, hasSpecial:hasSpecial, isCombined:isCombined, withChickenFlavor:withChickenFlavor, price:price};
 })();
 // END COMBINED PIZZA PRICING
 
@@ -3720,7 +3736,8 @@ function dpCombinedPizzaMenu_(catalogProducts) {
   var flavors=Object.create(null),flavorIndex=0;
   (catalogProducts||DP_INITIAL_MENU.products).forEach(function(product){
     if(normalizeSearch_(product.name)==='pizza combinada'||(!/pizza|pizzeta|porcion/.test(normalizeSearch_(product.category))&&!/^(Pizza |Pizzeta |Porción )/i.test(product.name)))return;
-    var name=String(product.name).replace(/^(Pizza |Pizzeta |Porción )/i,'').trim(),key=normalizeSearch_(name);
+    var name=String(product.name).replace(/^(Pizza |Pizzeta |Porci[oó]n )/i,'').trim(),key=normalizeSearch_(name);
+    if(key==='solo pollo'||key==='pollo solo'||key==='pollo'){name='Solo pollo';key='solo pollo';}
     if(flavors[key])return;
     flavors[key]=true;
     name=name.charAt(0).toUpperCase()+name.slice(1);
@@ -3734,6 +3751,15 @@ function dpCombinedPizzaMenu_(catalogProducts) {
 }
 
 // One-time addition for both existing and new books. Preserve later menu edits.
+function dpSyncCombinedChicken_(spreadsheet) {
+  var catalog={products:dpRows_('products'),toppings:dpRows_('toppings')};
+  var expanded=DonPierosCombinedPricing.withChickenFlavor(catalog);
+  if(expanded===catalog)return;
+  var option=expanded.toppings[expanded.toppings.length-1],definition=DP_TABLES.toppings;
+  appendRows_(spreadsheet.getSheetByName(definition.name),[definition.headers.map(function(header){return dpCell_(option[header]);})]);
+  SpreadsheetApp.flush();dpInvalidateCatalog_();
+}
+
 function dpSeedCombinedPizza_(spreadsheet) {
   var properties=PropertiesService.getScriptProperties();
   if(properties.getProperty('DP_COMBINED_PIZZA_LOADED')==='1')return;

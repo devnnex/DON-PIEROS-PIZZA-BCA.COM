@@ -38,7 +38,7 @@
   const validCatalog=data=>Array.isArray(data?.products)&&Array.isArray(data?.toppings);
   const warmCatalogImages=()=>{for(const product of (catalog?.products||[]).filter(product=>product.available).slice(0,6)){const photo=new Image();photo.src=window.DonPierosImages.resolve(product);}};
   let cachedCatalog;try{cachedCatalog=menuCache()?.previewCatalog?.()||menuCache()?.readCatalog?.()||menuCache()?.read('catalog',3*60000,'local');}catch(_){/* Optional cache. */}
-  if(validCatalog(cachedCatalog)){catalog=cachedCatalog;warmCatalogImages();}
+  if(validCatalog(cachedCatalog)){catalog=DonPierosCombinedPricing.withChickenFlavor(cachedCatalog);warmCatalogImages();}
   try{if(localStorage.getItem('don_pieros_order_paper')==='58')printWidth=58;}catch(_){}
   const root=document.createElement('div');root.id='dp-waiter-app';root.hidden=true;$('#service').append(root);
   const reception=document.createElement('section');reception.id='dp-table-comandas';reception.className='dw-reception';reception.hidden=true;
@@ -107,7 +107,7 @@
   function catalogPriceLabel(product){
     const sizes=(product.modifiers||[]).filter(group=>optionRole(group.source)==='size');
     if(catalog?.pricingMode==='size-total-v1'&&sizes.length){
-      const prices=sizes.map(group=>catalog.toppings.filter(option=>option.available&&option.kind===group.source).map(option=>Number(option.price)||0));
+      const prices=sizes.map(group=>catalog.toppings.filter(option=>option.available&&option.kind===group.source).map(option=>DonPierosCombinedPricing.price(group,option,product.modifiers,{},catalog.toppings,catalog.products)));
       return prices.some(options=>!options.length)?'Tamaños no disponibles':'Desde '+money(prices.reduce((sum,options)=>sum+Math.min(...options),0));
     }
     return (product.modifiers?.some(group=>group.usePrice)?'Desde ':'')+money(product.price);
@@ -145,7 +145,7 @@
           data=await response.json();if(!response.ok||!data.ok)throw Error('No pudimos cargar la carta. Intenta de nuevo.');
         }
         if(!validCatalog(data))throw Error('Carta inválida.');
-        catalog=data;if(!menuCache()?.loadCatalog)menuCache()?.write('catalog',data,localStorage);warmCatalogImages();
+        catalog=DonPierosCombinedPricing.withChickenFlavor(data);if(!menuCache()?.loadCatalog)menuCache()?.write('catalog',data,localStorage);warmCatalogImages();
       }catch(error){catalogError='No pudimos cargar la carta. Toca Cargar carta para reintentar.';}
       finally{clearTimeout(timer);catalogLoading=null;renderProducts();renderManagerProducts();}
     })();return catalogLoading;
@@ -265,7 +265,7 @@
       const complete=ids.length>=Number(field.dataset.min)&&ids.length<=Number(field.dataset.max);
       field.classList.toggle('is-complete',complete&&ids.length>0);if(validate)field.classList.toggle('is-invalid',!complete);
       if(complete)field.classList.remove('is-invalid');if(!complete)valid=false;
-      for(const id of ids){const option=catalog.toppings.find(t=>t.id===id);if(!option){valid=false;continue;}const role=optionRole(group.source),absolute=catalog.pricingMode==='size-total-v1';if(absolute?role==='size'||role!=='flavor'&&group.usePrice:group.usePrice)unitPrice+=Number(option.price)||0;
+      for(const id of ids){const option=catalog.toppings.find(t=>t.id===id);if(!option){valid=false;continue;}const role=optionRole(group.source),absolute=catalog.pricingMode==='size-total-v1';if(!DonPierosCombinedPricing.isCombined(group.source)&&(absolute?role==='size'||role!=='flavor'&&group.usePrice:group.usePrice))unitPrice+=Number(option.price)||0;
         labels.push(group.name.replace(/^elige\s+(?:el\s+)?tamaño/i,'Tamaño')+': '+option.name);}
     }
     // Resolve after reading every group so flavor/size order cannot affect the tariff.
@@ -274,7 +274,7 @@
       const field=[...$('#dw-product-body').querySelectorAll('[data-dw-group]')].find(field=>field.dataset.dwGroup===group.id);
       for(const option of catalog.toppings.filter(option=>option.kind===group.source)){
         const price=DonPierosCombinedPricing.price(group,option,activeProduct.modifiers,selectionIds,catalog.toppings,catalog.products);
-        if((selectionIds[group.id]||[]).includes(option.id))unitPrice+=price-((catalog.pricingMode==='size-total-v1'||group.usePrice)?Number(option.price)||0:0);
+        if((selectionIds[group.id]||[]).includes(option.id))unitPrice+=price;
         const label=field?.querySelector(`input[value="${CSS.escape(option.id)}"]`)?.closest('label')?.querySelector('small');
         if(label)label.textContent=money(price);
       }
@@ -820,7 +820,13 @@
     if(individualPick)saveIndividualProductDetails(individualPick.sessionId);
   });
   $('#dw-product-form').addEventListener('input',event=>{if(event.target.id==='dw-product-address')event.target.setCustomValidity('');});
-  $('#dw-product-form').addEventListener('change',updateProductOptions);
+  $('#dw-product-form').addEventListener('change',event=>{
+    // Changing a combined pizza's flavors or size returns to its current tariff.
+    if(event.target.closest('[data-dw-group]')&&(activeProduct?.modifiers||[]).some(group=>DonPierosCombinedPricing.isCombined(group.source))){
+      const manual=$('#dw-unit-price');if(manual)manual.value='';
+    }
+    updateProductOptions();
+  });
   $('#dw-product-form').addEventListener('input',event=>{if(event.target.id==='dw-item-name')event.target.setCustomValidity('');});
   document.addEventListener('dblclick',event=>{
     const price=event.target.closest('[data-dw-price]');if(price){editLinePrice(price);return;}

@@ -248,9 +248,10 @@
   }
 
   function applyStoreData(data, absoluteSizePrices = data.pricingMode === 'size-total-v1') {
+      const combinedChickenFlavorKnown = data.combinedChickenFlavorKnown;
       if(!Array.isArray(data))data=[{data:data.products},{data:data.toppings},{data:data.payments},{data:data.neighborhoods}];
       const [productResult,toppingResult,paymentResult,neighborhoodResult] = data;
-      const toppingRows = toppingResult.data || [];
+      const toppingRows = DonPierosCombinedPricing.withChickenFlavor({products:productResult.data||[],toppings:toppingResult.data||[],combinedChickenFlavorKnown}).toppings;
       toppingCatalog = toppingRows;
       products = (productResult.data || []).map(row => ({
         id:row.id,name:row.name,category:row.category,price:Number(row.price),image:window.DonPierosImages.resolve(row),isExampleImage:!window.DonPierosImages.hasOwn(row),
