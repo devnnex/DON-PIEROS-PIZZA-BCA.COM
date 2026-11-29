@@ -2,7 +2,7 @@ const test=require('node:test'),assert=require('node:assert/strict'),fs=require(
 const {chromium}=require('playwright-core');
 const {harness}=require('./helpers/don-pieros-gas.cjs');
 const root=path.resolve(__dirname,'..'),source=fs.readFileSync(path.join(root,'pedidos.js'),'utf8');
-const context=vm.createContext({option:(id,name,price)=>({id,name,price}),group:(id,name,type,options,settings)=>({id,name,type,options,...settings})});
+const context=vm.createContext({DonPierosCombinedPricing:require('../combined-pizza-pricing.js'),option:(id,name,price)=>({id,name,price}),group:(id,name,type,options,settings)=>({id,name,type,options,...settings})});
 vm.runInContext(source.slice(source.indexOf('  function buildModifiers('),source.indexOf('  function applyStoreData('))+source.slice(source.indexOf('  function defaultSelections('),source.indexOf('  function selectedUnitPrice('))+';globalThis.presentation={buildModifiers,clientProductDetails,defaultSelections};',context);
 const presentation=context.presentation;
 const prepare=(product,catalog)=>presentation.clientProductDetails(product,presentation.buildModifiers(product.modifiers,catalog.toppings));

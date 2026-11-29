@@ -210,8 +210,8 @@
       const role=optionRole(group.source),size=role==='size';
       const options=catalog.toppings.filter(option=>option.available&&option.kind===group.source).map(option=>{
         const absolute=catalog.pricingMode==='size-total-v1';
-        const surcharge=absolute&&role==='flavor'?0:absolute&&size||group.usePrice?Number(option.price)||0:0;
-        const price=size?money(surcharge+(catalog.pricingMode==='size-total-v1'?0:Number(product.price))):role==='flavor'?'Sin costo':surcharge?'+'+money(surcharge):'Incluido';
+        const surcharge=DonPierosCombinedPricing.isCombined(group.source)?DonPierosCombinedPricing.price(group,option,product.modifiers,ids,catalog.toppings,catalog.products):absolute&&role==='flavor'?0:absolute&&size||group.usePrice?Number(option.price)||0:0;
+        const price=size?money(surcharge+(absolute||DonPierosCombinedPricing.isCombined(group.source)?0:Number(product.price))):role==='flavor'?'Sin costo':surcharge?'+'+money(surcharge):'Incluido';
         return `<label><input type="${single?'radio':'checkbox'}" name="${esc(group.id)}" value="${esc(option.id)}" ${(ids[group.id]||[]).includes(option.id)?'checked':''}><span>${esc(option.name)}</span><small>${price}</small></label>`;
       }).join('');
       return `<fieldset data-dw-group="${esc(group.id)}" data-min="${min}" data-max="${Number(group.max)||99}"><legend>${esc(group.name)} <small>${min?'Obligatorio':'Opcional'}</small></legend>${options}</fieldset>`;
@@ -221,7 +221,8 @@
     if(!custom){
       const catalogPrice=productSelection().unitPrice;
       const basePrice=Number(existing?.unit_price)-savedPacking.fee;
-      const override=existing?.product_id===id&&(existing.options?.manualUnitPrice!=null||basePrice!==catalogPrice)?basePrice:'';
+      const combined=(product.modifiers||[]).some(group=>DonPierosCombinedPricing.isCombined(group.source));
+      const override=existing?.product_id===id&&(existing.options?.manualUnitPrice!=null||!combined&&basePrice!==catalogPrice)?basePrice:'';
       $('#dw-product-body .dw-quantity').insertAdjacentHTML('beforebegin',`<label class="dw-custom-field">Precio por unidad <small>Opcional · déjalo vacío para usar el precio de la carta</small><input id="dw-unit-price" type="number" min="0" max="10000000" step="1" inputmode="numeric" value="${override}" placeholder="${esc(money(catalogPrice))}"></label>`);
     }
     const tableDineInDefault=Boolean(selectedTable&&selectedTable!==individualTable&&!individualPick&&!webPick&&!draft?.individual);
@@ -256,7 +257,7 @@
   }
   const lineDelivery=line=>line.options?.fulfillment||window.DonPierosPackaging.read(line.notes).fulfillment;
   function productSelection(validate=false){
-    let unitPrice=catalog?.pricingMode==='size-total-v1'&&(activeProduct.modifiers||[]).some(group=>optionRole(group.source)==='size')?0:Number(activeProduct.price),valid=true;const selectionIds={},labels=[];
+    let unitPrice=(activeProduct.modifiers||[]).some(group=>DonPierosCombinedPricing.isCombined(group.source)||catalog?.pricingMode==='size-total-v1'&&optionRole(group.source)==='size')?0:Number(activeProduct.price),valid=true;const selectionIds={},labels=[];
     if(activeProduct.custom){const price=$('#dw-custom-price').value;unitPrice=Number(price);valid=!!$('#dw-custom-name').value.trim()&&price!==''&&Number.isSafeInteger(unitPrice)&&unitPrice>=0&&unitPrice<=10000000;}
     for(const group of activeProduct.modifiers||[]){
       const field=[...$('#dw-product-body').querySelectorAll('[data-dw-group]')].find(f=>f.dataset.dwGroup===group.id);
@@ -266,6 +267,17 @@
       if(complete)field.classList.remove('is-invalid');if(!complete)valid=false;
       for(const id of ids){const option=catalog.toppings.find(t=>t.id===id);if(!option){valid=false;continue;}const role=optionRole(group.source),absolute=catalog.pricingMode==='size-total-v1';if(absolute?role==='size'||role!=='flavor'&&group.usePrice:group.usePrice)unitPrice+=Number(option.price)||0;
         labels.push(group.name.replace(/^elige\s+(?:el\s+)?tamaño/i,'Tamaño')+': '+option.name);}
+    }
+    // Resolve after reading every group so flavor/size order cannot affect the tariff.
+    for(const group of activeProduct.modifiers||[]){
+      if(!DonPierosCombinedPricing.isCombined(group.source))continue;
+      const field=[...$('#dw-product-body').querySelectorAll('[data-dw-group]')].find(field=>field.dataset.dwGroup===group.id);
+      for(const option of catalog.toppings.filter(option=>option.kind===group.source)){
+        const price=DonPierosCombinedPricing.price(group,option,activeProduct.modifiers,selectionIds,catalog.toppings,catalog.products);
+        if((selectionIds[group.id]||[]).includes(option.id))unitPrice+=price-((catalog.pricingMode==='size-total-v1'||group.usePrice)?Number(option.price)||0:0);
+        const label=field?.querySelector(`input[value="${CSS.escape(option.id)}"]`)?.closest('label')?.querySelector('small');
+        if(label)label.textContent=money(price);
+      }
     }
     const catalogUnitPrice=unitPrice,manual=$('#dw-unit-price')?.value.trim()??'';
     if(manual!==''){unitPrice=Number(manual);valid=valid&&Number.isSafeInteger(unitPrice)&&unitPrice>=0&&unitPrice<=10000000;}

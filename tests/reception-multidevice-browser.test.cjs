@@ -69,7 +69,7 @@ test('varios equipos y usuarios: asignar sincroniza avisos y mesas; abrir ventas
     window.DonPierosLanguage={message:value=>value?.message||String(value)};window.DonPierosImages={resolve:()=>''};
     window.refreshFromCloud=async()=>{if(await multiApp.loadAdminData())multiApp.renderAdminLive();};
    },{id,tables});
-   for(const file of ['packaging.js','order-labels.js','order-details.js','pending-deletions.js','reception-notices.js','online-admin.js','waiter-orders.js'])await page.addScriptTag({path:path.join(root,file)});
+   for(const file of ['packaging.js','order-labels.js','order-details.js','pending-deletions.js','reception-notices.js','combined-pizza-pricing.js','online-admin.js','waiter-orders.js'])await page.addScriptTag({path:path.join(root,file)});
    await page.evaluate(async()=>{await refreshFromCloud();setInterval(()=>void refreshFromCloud(),500);});
    await page.waitForFunction(()=>document.querySelector('#dp-table-comandas')?.hidden===false);return page;
   }

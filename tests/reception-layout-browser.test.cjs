@@ -26,7 +26,7 @@ test('comandas web y de mesero: resumen arriba, acciones juntas y tiempo despleg
    };
   });
   for(const file of ['style.css','online-admin.css','waiter-orders.css'])await page.addStyleTag({path:path.join(root,file)});
-  for(const file of ['date-format.js','order-labels.js','order-details.js','packaging.js','online-admin.js','waiter-orders.js'])await page.addScriptTag({path:path.join(root,file)});
+  for(const file of ['date-format.js','order-labels.js','order-details.js','packaging.js','combined-pizza-pricing.js','online-admin.js','waiter-orders.js'])await page.addScriptTag({path:path.join(root,file)});
   await page.evaluate(()=>{DonPierosAdmin.copyText=async value=>{window.copiedPayment=value;};});
   await page.waitForSelector('#staffIndividualSalesGrid [data-dp-order="DP-test-staff"]');
   const card=page.locator('#staffIndividualSalesGrid [data-dp-order="DP-test-staff"]');

@@ -39,6 +39,7 @@ test('venta individual: datos persistentes, domicilio con caja y retorno al catÃ
    };
   });
   await page.addStyleTag({path:path.join(root,'waiter-orders.css')});
+  await page.addScriptTag({path:path.join(root,'combined-pizza-pricing.js')});
   await page.addScriptTag({path:path.join(root,'waiter-orders.js')});
   await page.evaluate(()=>saleTest.createWalkInSale());
   assert.equal(await page.locator('#paymentDialog').evaluate(node=>node.open),false,'Nueva venta abre la carta directamente.');

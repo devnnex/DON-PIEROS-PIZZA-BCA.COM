@@ -1,5 +1,7 @@
 # Don Pieros Pizza · activación
 
+**Pizza combinada v98:** Mini, Mediana, Maxi y Super maxi cuestan $47.000, $65.000, $80.000 y $100.000 al combinar solo sabores sencillos. Si hay al menos un sabor especial cuestan $50.000, $70.000, $85.000 y $110.000. Los selectores, carrito, pedidos y meseros usan la misma regla; pizzeta, cajas y los otros productos conservan sus precios. Para activar la validación de pedidos en el servidor, publicar `appscript/Code.gs` **3.23.0-donpieros** en la implementación existente conservando la URL `/exec`, además de publicar la web. No requiere SQL.
+
 **Activar v72:** publicar la web y ejecutar `supabase/migrations/20261109150000_protect_accepted_comandas.sql`. Los cobros de cuentas diferentes ya no bloquean entre sí la interfaz; el guardado financiero conserva su orden y la protección contra duplicados. Las comandas aceptadas no se retiran desde recepción y desaparecen al cobrar la mesa. Los datos bancarios de Inicio se actualizan al confirmar ediciones; Nueva venta y Otro producto tienen bordes destacados. No requiere publicar Apps Script otra vez. Ver [ACTUALIZACION-V72.md](ACTUALIZACION-V72.md).
 
 **Activar v71:** publicar solo los archivos web. Los datos bancarios usan píldoras compactas con la misma altura de «En vivo». La carta pública se precarga durante el inicio de sesión y comparte solicitud/caché con pagos y comandas; se elimina el sondeo exclusivo de los botones bancarios. Sin SQL ni cambios adicionales de Apps Script. Se conservan los pasos de seguridad de v70 si aún no se han aplicado.

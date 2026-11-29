@@ -667,7 +667,9 @@
     const card=item=>{
       const neighborhood=catalogKind==='neighborhoods';
       const role=catalogKind==='toppings'?optionRole(item.kind):'';
-      const price=role==='flavor'?'Sin costo':role==='size'?money(item.price)+' <small>por pizza</small>':role==='extra'?(Number(item.price)?'+'+money(item.price):'Sin costo'):catalogKind==='products'?money(item.price):neighborhood?money(item.delivery_fee):esc(item.account_value||'Sin dato de cuenta');
+      const combined=DonPierosCombinedPricing.isCombined(item.kind)&&!/pizzeta/i.test(item.name);
+      const combinedGroup={source:item.kind},specialGroup={id:'flavors',source:'Sabor pizza combinada',options:[{id:'special',combinedSpecial:true}]};
+      const price=combined?money(DonPierosCombinedPricing.price(combinedGroup,item,[],{}))+' <small>solo sencillos</small><br>'+money(DonPierosCombinedPricing.price(combinedGroup,item,[specialGroup],{flavors:['special']}))+' <small>con especial</small>':role==='flavor'?'Sin costo':role==='size'?money(item.price)+' <small>por pizza</small>':role==='extra'?(Number(item.price)?'+'+money(item.price):'Sin costo'):catalogKind==='products'?money(item.price):neighborhood?money(item.delivery_fee):esc(item.account_value||'Sin dato de cuenta');
       return `<article class="dp-menu-card ${item.available?'':'dp-menu-unavailable'}${neighborhood?' dp-neighborhood-card':''}">
         ${catalogKind==='products'?`<img src="${esc(window.DonPierosImages.resolve(item))}" alt="${esc(item.name)}" loading="lazy">`:''}
         <div>${neighborhood?neighborhoodBadge(item):`<small>${esc(item.category||item.kind||'')}</small>`}
@@ -743,6 +745,12 @@
         const value=role==='flavor'?0:input?.value??item?.price??0;
         if(role===previousRole)return;previousRole=role;
         $('#dp-option-price-field').innerHTML=field('price',role==='size'?'Precio completo de la pizza en este tamaño':role==='flavor'?'Sabor incluido · Sin costo':'Precio del adicional (se suma al pedido)',value,'number','required min="0" step="1"'+(role==='flavor'?' readonly':''));
+        if(DonPierosCombinedPricing.isCombined(form.kind.value)&&/^(mini|mediana|maxi|super maxi)\s*(?:·|$)/i.test(item?.name||'')){
+          const sizeGroup={source:form.kind.value},simple=DonPierosCombinedPricing.price(sizeGroup,item,[],{});
+          const specialGroup={id:'special',source:'Sabor pizza combinada',options:[{id:'special',combinedSpecial:true}]};
+          const special=DonPierosCombinedPricing.price(sizeGroup,item,[specialGroup],{special:['special']});
+          $('#dp-option-price-field').innerHTML=field('price','Precio con sabores sencillos',simple,'number','readonly')+`<p>Con al menos un sabor especial: ${money(special)}. La tarifa se aplica según los sabores elegidos.</p>`;
+        }
       };
       form.kind.addEventListener('input',refreshPrice);refreshPrice();
     }

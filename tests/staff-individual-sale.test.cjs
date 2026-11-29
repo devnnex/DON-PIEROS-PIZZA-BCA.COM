@@ -5,7 +5,7 @@ function setup(){
  const [sizes,flavors]=product.modifiers,size=catalog.toppings.find(t=>t.kind===sizes.source&&t.name.startsWith('Maxi'));
  const choices=catalog.toppings.filter(t=>t.kind===flavors.source).slice(0,2);
  const raw={requestId:crypto.randomUUID(),customerName:'Cliente mostrador',notes:'Sin salsa',items:[{productId:product.id,name:product.name,
-  quantity:2,unitPrice:78000,selectionIds:{[sizes.id]:[size.id],[flavors.id]:choices.map(t=>t.id)},takeaway:true,notes:'Bien dorada',packagingSize:'Maxi'}]};
+  quantity:2,unitPrice:85000,selectionIds:{[sizes.id]:[size.id],[flavors.id]:choices.map(t=>t.id)},takeaway:true,notes:'Bien dorada',packagingSize:'Maxi'}]};
  return {h,raw,product};
 }
 
@@ -15,11 +15,11 @@ test('venta individual a domicilio conserva la entrega y calcula cajas sin dupli
  const order=h.call('dp_get_order',{id:receipt.orderId}).order;
  assert.equal(order.fulfillment,'delivery');assert.equal(order.items[0].fulfillment,'delivery');
  assert.equal(order.address,raw.address,'La dirección que envía el mesero llega a la comanda de caja.');
- assert.equal(order.items[0].packagingUnitFee,4000);assert.equal(order.total,164000);
+ assert.equal(order.items[0].packagingUnitFee,4000);assert.equal(order.total,178000);
  assert.equal(h.call('dp_create_staff_order',{order:raw},'waiter').duplicate,true);
 });
 test('mesero envía venta sin mesa ni teléfono, caja compartida, atribución e idempotencia',()=>{
- const {h,raw}=setup(),receipt=h.call('dp_create_staff_order',{order:raw},'waiter');assert.equal(receipt.ok,true,receipt.error);assert.equal(receipt.total,164000);
+ const {h,raw}=setup(),receipt=h.call('dp_create_staff_order',{order:raw},'waiter');assert.equal(receipt.ok,true,receipt.error);assert.equal(receipt.total,178000);
  const order=h.call('dp_get_order',{id:receipt.orderId}).order;
  assert.equal(order.source,'staff_walk_in');assert.equal(order.waiterId,'waiter-id');assert.equal(order.waiterName,'Mesero');assert.equal(order.items[0].notes,'Bien dorada');
  assert.equal(order.items[0].packagingUnitFee,4000);assert.equal(h.call('dp_get_orders').orders.length,1);
@@ -27,8 +27,8 @@ test('mesero envía venta sin mesa ni teléfono, caja compartida, atribución e 
  assert.equal(h.call('dp_create_staff_order',{order:{...raw,customerName:'Otra persona'}},'waiter').ok,false);
  assert.equal(h.call('dp_create_staff_order',{order:raw},'boss').ok,false,'Otro actor no puede reutilizar el envío');
  const id='walk-in-web-'+order.id,invoice={id,sessionId:id,saleChannel:'walk_in',webOrderId:order.id,checkoutId:crypto.randomUUID(),
-  table:'Pedido web',waiterName:'Falso',orderSource:'web',totals:{subtotal:164000,total:164000},payments:[{method:'cash',amount:164000}],
-  items:[{id:'line',item_name:order.items[0].name,quantity:2,unit_price:82000}],createdAt:'2026-11-01T20:00:00Z'};
+  table:'Pedido web',waiterName:'Falso',orderSource:'web',totals:{subtotal:178000,total:178000},payments:[{method:'cash',amount:178000}],
+  items:[{id:'line',item_name:order.items[0].name,quantity:2,unit_price:89000}],createdAt:'2026-11-01T20:00:00Z'};
  assert.equal(h.call('checkout_web_order',{invoice},'waiter').ok,false);
  const paid=h.call('checkout_web_order',{invoice});assert.equal(paid.ok,true,paid.error);
  const sale=h.sheets.get('Ventas').rows[1];assert.equal(sale[7],'Mesero');assert.equal(sale[4],'Venta individual');assert.equal(sale[15],'Venta individual/AppScript');

@@ -25,7 +25,7 @@ test('reordena una instalación anterior una vez y conserva precios, disponibili
  const before=JSON.stringify(h.sheets.get('Menu_Web').rows);h.props.set('DP_SCHEMA_VERSION','old');h.context.ensureSystemReady_();assert.equal(JSON.stringify(h.sheets.get('Menu_Web').rows),before);
 });
 test('cada tamano cobra una pizza, dos mitades y su caja por unidad; editar conserva ambas mitades',()=>{
- const {h,product,sizeGroup,flavorGroup,sizes,flavors}=setup(),prices=[32000,46000,63000,78000,96000];
+ const {h,product,sizeGroup,flavorGroup,sizes,flavors}=setup(),prices=[32000,50000,70000,85000,110000];
  for(let i=0;i<sizes.length;i++){
   const size=sizes[i],unitPrice=prices[i],selectionIds={[sizeGroup.id]:[size.id],[flavorGroup.id]:flavors.slice(0,2).map(t=>t.id)};
   const raw=h.order(product,{items:[{productId:product.id,quantity:2,unitPrice,selectionIds}]});

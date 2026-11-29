@@ -18,7 +18,7 @@ test('mesa usa entrega local; sin mesa exige selección y envía la dirección e
    window.DON_PIEROS_CONFIG={appsScriptUrl:'/catalog'};
    window.fetch=async()=>new Response(JSON.stringify({ok:true,...fixtureCatalog}));
   });
-  for(const file of ['order-details.js','packaging.js','order-labels.js','waiter-orders.js'])await page.addScriptTag({path:path.join(root,file)});
+  for(const file of ['order-details.js','packaging.js','order-labels.js','combined-pizza-pricing.js','waiter-orders.js'])await page.addScriptTag({path:path.join(root,file)});
   await page.locator('[data-dw-table="t"]').click();await page.locator('[data-dw-custom]').click();
   assert.equal(await page.locator('#dw-fulfillment').inputValue(),'dinein');
   await page.locator('#dw-product-dialog [data-dw-close]').click();await page.locator('[data-dw-home]').click();

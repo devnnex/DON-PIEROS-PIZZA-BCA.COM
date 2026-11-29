@@ -2,11 +2,12 @@ const test=require('node:test'),assert=require('node:assert/strict'),fs=require(
 const {chromium}=require('playwright-core');
 const {harness}=require('./helpers/don-pieros-gas.cjs');
 const root=path.resolve(__dirname,'..'),read=file=>fs.readFileSync(path.join(root,file),'utf8'),source=read('pedidos.js');
-const context=vm.createContext({option:(id,name,price)=>({id,name,price}),group:(id,name,type,options,settings)=>({id,name,type,options,...settings}),money:value=>String(value)});
+const combined=require('../combined-pizza-pricing.js');
+const context=vm.createContext({DonPierosCombinedPricing:combined,option:(id,name,price)=>({id,name,price}),group:(id,name,type,options,settings)=>({id,name,type,options,...settings}),money:value=>String(value)});
 vm.runInContext(source.slice(source.indexOf('  function buildModifiers('),source.indexOf('  function applyStoreData('))+source.slice(source.indexOf('  function defaultSelections('),source.indexOf('  function selectedUnitPrice('))+';globalThis.pricing={buildModifiers,productUnitPrice,productPriceLabel};',context);
 const pricing=context.pricing;
 
-test('todos los tamaños de sencilla, especial y combinada usan el precio del admin; el Desde nunca se suma',()=>{
+test('sencilla y especial usan el precio del admin; combinada aplica su tarifa sin sumar el Desde',()=>{
  const h=harness({seedMenu:true}),catalog=h.call('dp_get_catalog');
  for(const name of ['Pizza Hawaiana','Pizza La Pamplonita','Pizza combinada']){
   const original=catalog.products.find(product=>product.name===name);
@@ -17,10 +18,11 @@ test('todos los tamaños de sencilla, especial y combinada usan el precio del ad
    const toppings=catalog.toppings.map(option=>({...option,price:option.id===size.id?price:option.kind.startsWith('Sabor pizza')?9999:option.price}));
    const selected=Object.fromEntries(product.modifiers.map(group=>[group.id,group.id===sizes.id?[size.id]:toppings.filter(option=>option.kind===group.source).slice(0,group.min||1).map(option=>option.id)]));
    const prepared={...product,modifiers:pricing.buildModifiers(product.modifiers,toppings)};
-   assert.equal(pricing.productUnitPrice(prepared,selected),price,name+' '+size.name);
-   const line={productId:product.id,quantity:2,unitPrice:price,selectionIds:selected};
+   const expected=combined.price(sizes,{...size,price},product.modifiers,selected,toppings,catalog.products);
+   assert.equal(pricing.productUnitPrice(prepared,selected),expected,name+' '+size.name);
+   const line={productId:product.id,quantity:2,unitPrice:expected,selectionIds:selected};
    const result=h.context.dpPriceOrderItems_([line],{products:[product],toppings},'dinein',false)[0];
-   assert.equal(result.unitPrice,price);assert.equal(result.packagingUnitFee,0);
+   assert.equal(result.unitPrice,expected);assert.equal(result.packagingUnitFee,0);
    assert.ok(result.selections.filter(label=>/Sabor/i.test(label)).every(label=>!label.includes('$')));
    assert.throws(()=>h.context.dpPriceOrderItems_([{...line,unitPrice:price+product.price}],{products:[product],toppings},'dinein',false),/precio/i,'Rechaza sumar otra vez el precio Desde.');
   }
@@ -102,7 +104,7 @@ test('administrador móvil y escritorio: grupos separados y formularios que dist
   await page.route('**/admin.html',route=>route.fulfill({contentType:'text/html;charset=utf-8',body:read('admin.html').replace(/<script\b[^>]*>[\s\S]*?<\/script>/g,'')}));
   await page.route('https://script.google.com/**',route=>route.fulfill({json:catalog}));
   await page.goto(base+'/admin.html',{waitUntil:'domcontentloaded'});await page.addStyleTag({path:path.join(root,'style.css')});
-  for(const file of ['config.js','catalog-snapshot.js','performance.js','product-images.js'])await page.addScriptTag({path:path.join(root,file)});
+  for(const file of ['config.js','catalog-snapshot.js','performance.js','product-images.js','combined-pizza-pricing.js'])await page.addScriptTag({path:path.join(root,file)});
   await page.evaluate(()=>{document.body.classList.add('admin-authenticated');document.body.dataset.userRole='boss';window.DonPierosAdmin={getUser:()=>({id:'qa',role:'boss'}),getToken:()=> 'qa',db:{rpc:async()=>({data:false})}};window.DonPierosDates={dateTime:String};window.DonPierosLanguage={message:String};});
   await page.addScriptTag({content:read('online-admin.js').replace(/  mount\(\);[^\n]+void tick\(\);/,'  mount();window.loadCatalogForTest=loadCatalog;')});
   await page.evaluate(async()=>{document.querySelector('#webmenu').classList.add('section-active');await loadCatalogForTest();});
@@ -114,6 +116,14 @@ test('administrador móvil y escritorio: grupos separados y formularios que dist
   await page.locator('#dp-item-dialog').evaluate(dialog=>dialog.close());
   await page.locator('[data-option-role="flavor"] [data-dp-edit]').first().click();
   assert.equal(await page.locator('#dp-option-price-field input').inputValue(),'0');assert.notEqual(await page.locator('#dp-option-price-field input').getAttribute('readonly'),null);
+  await page.locator('#dp-item-dialog').evaluate(dialog=>dialog.close());
+  const combinedMini=catalog.toppings.find(option=>option.kind==='Tamaño pizza combinada'&&option.name.startsWith('Mini'));
+  const combinedCard=page.locator(`[data-dp-edit="${combinedMini.id}"]`).locator('..').locator('..');
+  assert.match(await combinedCard.innerText(),/47\.000[\s\S]*solo sencillos[\s\S]*50\.000[\s\S]*con especial/);
+  await combinedCard.locator('[data-dp-edit]').click();
+  assert.equal(await page.locator('#dp-option-price-field input').inputValue(),'47000');
+  assert.notEqual(await page.locator('#dp-option-price-field input').getAttribute('readonly'),null);
+  assert.match(await page.locator('#dp-option-price-field').innerText(),/50\.000/);
   await page.locator('#dp-item-dialog').evaluate(dialog=>dialog.close());
   assert.equal(await page.locator('#dp-catalog-list').evaluate(node=>node.scrollWidth<=node.clientWidth+1),true);
   await page.locator('[data-option-role="size"]').screenshot({path:path.join(root,`artifacts/admin-tamanos-${width}.png`)});

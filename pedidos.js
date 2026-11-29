@@ -211,12 +211,12 @@
     showOverlay('availability');
   }
 
-  function buildModifiers(definitions, toppingRows, absoluteSizePrices = true) {
+  function buildModifiers(definitions, toppingRows, absoluteSizePrices = true, catalogProducts = []) {
     if (!Array.isArray(definitions)) return [];
     return definitions.map(definition => {
       const source = String(definition.source || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').trim().toLowerCase();
       const pricingRole = /^tamano pizza\b/.test(source) ? 'size' : /^sabor(?:es)? pizza\b/.test(source) ? 'flavor' : 'extra';
-      const options = toppingRows.filter(item => item.available !== false && item.kind === definition.source).map(item => option(item.id, item.name, absoluteSizePrices && pricingRole === 'flavor' ? 0 : absoluteSizePrices && pricingRole === 'size' || definition.usePrice ? Number(item.price || 0) : 0));
+      const options = toppingRows.filter(item => item.available !== false && item.kind === definition.source).map(item => ({...option(item.id, item.name, absoluteSizePrices && pricingRole === 'flavor' ? 0 : absoluteSizePrices && pricingRole === 'size' || definition.usePrice ? Number(item.price || 0) : 0),combinedSpecial:DonPierosCombinedPricing.isSpecial(item.name,toppingRows,catalogProducts)}));
       return group(definition.id, definition.name, definition.max === 1 ? 'single' : 'multiple', options, {
         source:definition.source,pricingRole,absoluteSizePrices,required:Boolean(definition.required), min:Number(definition.min || 0), max:Number(definition.max || 99)
       });
@@ -255,7 +255,7 @@
       products = (productResult.data || []).map(row => ({
         id:row.id,name:row.name,category:row.category,price:Number(row.price),image:window.DonPierosImages.resolve(row),isExampleImage:!window.DonPierosImages.hasOwn(row),
         badge:row.badge,featured:row.featured,available:row.available,sort_order:row.sort_order,
-        ...clientProductDetails(row,buildModifiers(row.modifiers,toppingRows,absoluteSizePrices))
+        ...clientProductDetails(row,buildModifiers(row.modifiers,toppingRows,absoluteSizePrices,productResult.data))
       }));
       paymentMethods = (paymentResult.data || []).filter(item => item.available !== false);
       neighborhoods = (neighborhoodResult.data || []).filter(item => item.available !== false);
@@ -326,14 +326,17 @@
   function defaultSelections(product) { const values = {}; (product.modifiers || []).forEach(modifier => { values[modifier.id] = modifier.automaticOptionId ? [modifier.automaticOptionId] : []; }); return values; }
   function productUnitPrice(product, selections = {}) {
     const modifiers = product.modifiers || [];
-    const base = modifiers.some(modifier => modifier.pricingRole === 'size' && modifier.absoluteSizePrices !== false) ? 0 : product.price;
-    return modifiers.reduce((sum,modifier) => sum + (selections?.[modifier.id] || []).reduce((value,id) => value + (modifier.options.find(option => option.id === id)?.price || 0),0),base);
+    const base = modifiers.some(modifier => DonPierosCombinedPricing.isCombined(modifier.source) || modifier.pricingRole === 'size' && modifier.absoluteSizePrices !== false) ? 0 : product.price;
+    return modifiers.reduce((sum,modifier) => sum + (selections?.[modifier.id] || []).reduce((value,id) => {
+      const option = modifier.options.find(option => option.id === id);
+      return value + (option ? DonPierosCombinedPricing.price(modifier,option,modifiers,selections) : 0);
+    },0),base);
   }
   function productPriceLabel(product) {
     const sizes = (product.modifiers || []).filter(modifier => modifier.pricingRole === 'size' && modifier.absoluteSizePrices !== false);
     if (sizes.length) {
       if (sizes.some(modifier => !modifier.options.length)) return 'Tamaños no disponibles';
-      return 'Desde ' + money(sizes.reduce((sum,modifier) => sum + Math.min(...modifier.options.map(option => option.price)),0));
+      return 'Desde ' + money(sizes.reduce((sum,modifier) => sum + Math.min(...modifier.options.map(option => DonPierosCombinedPricing.price(modifier,option,product.modifiers,{}))),0));
     }
     return ((product.modifiers || []).some(modifier => modifier.options.some(option => option.price > 0)) ? 'Desde ' : '') + money(product.price);
   }
@@ -362,7 +365,7 @@
     const product = state.active; if (!product) return;
     const modifiers = (product.modifiers || []).filter(modifier => !modifier.automaticOptionId || (state.selections[modifier.id] || []).some(id => id !== modifier.automaticOptionId)).map(modifier => `<fieldset class="modifier" data-modifier="${escapeHtml(modifier.id)}" tabindex="-1"><legend>${escapeHtml(modifier.name)}<small class="requirement-badge ${modifier.required && !groupIsComplete(modifier) ? 'is-pending' : ''}">${modifier.required ? 'Obligatorio' : `Opcional${modifier.max ? ` · Máx. ${modifier.max}` : ''}`}</small></legend>${modifier.options.map(item => {
       const checked = (state.selections[modifier.id] || []).includes(item.id);
-      const price=modifier.pricingRole==='size'?money(item.price+(modifier.absoluteSizePrices===false?product.price:0)):item.price?`+${money(item.price)}`:'Incluido';
+      const price=modifier.pricingRole==='size'?money(DonPierosCombinedPricing.price(modifier,item,product.modifiers,state.selections)+(modifier.absoluteSizePrices===false&&!DonPierosCombinedPricing.isCombined(modifier.source)?product.price:0)):item.price?`+${money(item.price)}`:'Incluido';
       return `<label class="option"><span><input type="${modifier.type === 'single' ? 'radio' : 'checkbox'}" name="${escapeHtml(modifier.id)}" value="${escapeHtml(item.id)}" data-group="${escapeHtml(modifier.id)}" ${checked ? 'checked' : ''}>${escapeHtml(item.name)}</span><em>${price}</em></label>`;
     }).join('')}</fieldset>`).join('');
     const complete = !firstMissingGroup();
@@ -376,6 +379,10 @@
     $('[data-quantity="detail"] b').textContent = state.quantity;
     (state.active?.modifiers || []).forEach(modifier => {
       const field = $(`.modifier[data-modifier="${CSS.escape(modifier.id)}"]`);
+      if (DonPierosCombinedPricing.isCombined(modifier.source)) modifier.options.forEach(option => {
+        const label = field?.querySelector(`input[value="${CSS.escape(option.id)}"]`)?.closest('label')?.querySelector('em');
+        if (label) label.textContent = money(DonPierosCombinedPricing.price(modifier,option,state.active.modifiers,state.selections));
+      });
       const complete = groupIsComplete(modifier);
       const selected = (state.selections[modifier.id] || []).length > 0;
       const badge = field?.querySelector('.requirement-badge');

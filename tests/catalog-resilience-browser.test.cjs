@@ -92,7 +92,7 @@ test('Menú online muestra la copia al abrir; el diseño nuevo afecta solamente 
   await page.addStyleTag({path:path.join(root,'style.css')});
   const css=read('online-admin.css'),premiumStart=css.indexOf('/* Tarjetas del cat');
   await page.addStyleTag({content:css.slice(0,premiumStart)});
-  for(const file of ['config.js','catalog-snapshot.js','performance.js','product-images.js'])await page.addScriptTag({path:path.join(root,file)});
+  for(const file of ['config.js','catalog-snapshot.js','performance.js','product-images.js','combined-pizza-pricing.js'])await page.addScriptTag({path:path.join(root,file)});
   await page.evaluate(()=>{
    document.body.classList.add('admin-authenticated');document.body.dataset.userRole='boss';
    window.DonPierosAdmin={getUser:()=>({id:'qa',role:'boss'}),getToken:()=> 'qa',db:{rpc:async()=>({data:false})}};

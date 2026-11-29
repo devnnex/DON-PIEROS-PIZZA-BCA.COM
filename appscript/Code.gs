@@ -7,7 +7,7 @@
  */
 
 var APP = {
-  version: "3.22.0-donpieros",
+  version: "3.23.0-donpieros",
   spreadsheetId: "1uzIMd_xhCsICQgdlYcZuEgOfq07XUt9iFCume64LT2E",
   properties: {
     schemaVersion: "DP_SCHEMA_VERSION",
@@ -2084,6 +2084,45 @@ function dpBox_(product,labels) {
   else if(/\bmini\b/.test(text))size='Mini';
   return {size:size,fee:DP_PACKAGING_FEES[size]||0};
 }
+// BEGIN COMBINED PIZZA PRICING
+var DonPierosCombinedPricing = (function () {
+  function key(value) {
+    return String(value || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').trim().toLowerCase();
+  }
+  function flavorName(value) { return key(value).replace(/^pizza\s+/, ''); }
+  function isSpecial(name, toppings, products) {
+    var flavor = flavorName(name);
+    if ((products || []).some(function (product) {
+      return key(product.category) === 'pizzas especiales' && flavorName(product.name) === flavor;
+    })) return true;
+    return !(toppings || []).some(function (option) {
+      return key(option.kind) === 'sabor pizza sencilla' && flavorName(option.name) === flavor;
+    }) && !(products || []).some(function (product) {
+      return key(product.category) === 'pizzas sencillas' && flavorName(product.name) === flavor;
+    });
+  }
+  function hasSpecial(groups, selections, toppings, products) {
+    return (groups || []).some(function (group) {
+      return key(group.source) === 'sabor pizza combinada' && (selections[group.id] || []).some(function (id) {
+        var option = (toppings || group.options || []).filter(function (item) { return item.id === id; })[0];
+        return option && (typeof option.combinedSpecial === 'boolean' ? option.combinedSpecial : isSpecial(option.name, toppings, products));
+      });
+    });
+  }
+  function isCombined(source) { return key(source) === 'tamano pizza combinada'; }
+  function price(group, option, groups, selections, toppings, products) {
+    if (!isCombined(group.source)) return Number(option.price) || 0;
+    var size = key(option.name).split(/[·×]/)[0].trim();
+    var simple = {mini:47000, mediana:65000, maxi:80000, 'super maxi':100000};
+    var special = {mini:50000, mediana:70000, maxi:85000, 'super maxi':110000};
+    // Pizzeta and any other configured size retain their existing price.
+    if (!Object.prototype.hasOwnProperty.call(simple, size)) return Number(option.price) || 0;
+    return (hasSpecial(groups, selections, toppings, products) ? special : simple)[size];
+  }
+  return {isSpecial:isSpecial, hasSpecial:hasSpecial, isCombined:isCombined, price:price};
+})();
+// END COMBINED PIZZA PRICING
+
 function dpOptionRole_(source) {
   var key=normalizeSearch_(source).trim();
   return /^tamano pizza\b/.test(key)?'size':/^sabor(?:es)? pizza\b/.test(key)?'flavor':'extra';
@@ -2110,6 +2149,7 @@ function dpPriceOrderItems_(lines,catalog,fulfillment,managerPrices) {
         if(/tamano pizza/.test(normalizeSearch_(group.source)))sizeLabels.push(option.name);
         var role=dpOptionRole_(group.source);
         var price=role==='flavor'?0:role==='size'||group.usePrice?dpMoney_(option.price):0;
+        if(DonPierosCombinedPricing.isCombined(group.source))price=DonPierosCombinedPricing.price(group,option,product.modifiers,selectionIds,catalog.toppings,catalog.products);
         unitPrice+=price;labels.push(group.name+': '+option.name+(price?' ('+(role==='size'?'$':'+$')+price+')':''));
       });
     });
@@ -3675,7 +3715,7 @@ var DP_INITIAL_MENU = {
 };
 function dpCombinedPizzaMenu_(catalogProducts) {
   var sizeSource='Tamaño pizza combinada',flavorSource='Sabor pizza combinada';
-  var sizes=[['Pizzeta · 24 × 24 cm',32000],['Mini · 27 × 27 cm',46000],['Mediana · 37 × 37 cm',63000],['Maxi · 45 × 45 cm',78000],['Super maxi · 54 × 54 cm',96000]];
+  var sizes=[['Pizzeta · 24 × 24 cm',32000],['Mini · 27 × 27 cm',47000],['Mediana · 37 × 37 cm',65000],['Maxi · 45 × 45 cm',80000],['Super maxi · 54 × 54 cm',100000]];
   var toppings=sizes.map(function(size,index){return {id:'a922fe01-92f2-4d01-87ca-'+String(index+1).padStart(12,'0'),name:size[0],kind:sizeSource,price:size[1],available:true,sort_order:index,version:1};});
   var flavors=Object.create(null),flavorIndex=0;
   (catalogProducts||DP_INITIAL_MENU.products).forEach(function(product){
