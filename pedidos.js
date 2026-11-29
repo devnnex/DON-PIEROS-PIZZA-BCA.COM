@@ -25,7 +25,7 @@
   let products = [], toppingCatalog = [], paymentMethods = [], neighborhoods = [], categories = ["Todo el menú"];
   const state = {
     category:'Todo el menú', query:'', active:null, selections:{}, quantity:1, editingKey:null,
-    cart:[], cartStep:'cart', fulfillment:'pickup', payment:'', selectedNeighborhood:null,
+    cart:[], cartStep:'cart', fulfillment:'', payment:'', selectedNeighborhood:null,
     customer:{name:'',phone:'',address:'',neighborhood:'',notes:''}, orderTotal:0, realtime:null, orderSignal:null,
     sendingTimer:null,
     receipt:null, receiptBusy:false, receiptRevision:0, lastWhatsappUrl:'',
@@ -167,7 +167,7 @@
   }
   function subtotal() { return state.cart.reduce((sum,item) => sum + item.unitPrice * item.quantity, 0); }
   function boxForItem(item) { const product=productById(item.productId)||item.productSnapshot;return window.DonPierosPackaging.forProduct(product,(product?.modifiers||[]).filter(group=>/tama[ñn]o pizza/i.test(group.source||'')).flatMap(group=>item.selectionLabels?.[group.id]||[])); }
-  function packagingFee() { return state.fulfillment==='dinein'?0:state.cart.reduce((sum,item)=>sum+boxForItem(item).fee*item.quantity,0); }
+  function packagingFee() { return ['pickup','delivery'].includes(state.fulfillment)?state.cart.reduce((sum,item)=>sum+boxForItem(item).fee*item.quantity,0):0; }
   function selectedBox() { return window.DonPierosPackaging.forProduct(state.active,(state.active?.modifiers||[]).filter(group=>/tama[ñn]o pizza/i.test(group.source||'')).flatMap(group=>(state.selections[group.id]||[]).map(id=>group.options.find(option=>option.id===id)?.name||''))); }
   function deliveryFee() { return state.fulfillment === 'delivery' ? Number(state.selectedNeighborhood?.delivery_fee || 0) : 0; }
   function deliveryFeePending() { return state.fulfillment === 'delivery' && !state.selectedNeighborhood; }
@@ -373,9 +373,9 @@
     refreshDetailTotal();
   }
   function refreshDetailTotal() {
-    const box=selectedBox(),fee=state.fulfillment==='dinein'?0:box.fee;
+    const box=selectedBox(),fee=['pickup','delivery'].includes(state.fulfillment)?box.fee:0;
     $('#detail-total').textContent = money((selectedUnitPrice()+fee) * state.quantity);
-    $('#detail-packaging').textContent=fee?'Incluye caja '+window.DonPierosPackaging.sizes[box.size]+': '+money(fee)+' por unidad. Sin cobro de caja al comer en el local.':state.fulfillment==='dinein'?'Sin cobro de empaque al comer en el local.':window.DonPierosPackaging.choices(state.active).length?'Empaque por unidad para llevar o domicilio: porciones $500; lasañas y panzerottis $1.500; pizzetas, Mini y Mediana $2.000; Maxi y Super maxi $4.000.':'Este producto no lleva cobro de empaque.';
+    $('#detail-packaging').textContent=fee?'Incluye caja '+window.DonPierosPackaging.sizes[box.size]+': '+money(fee)+' por unidad. Sin cobro de caja al comer en el local.':state.fulfillment==='dinein'?'Sin cobro de empaque al comer en el local.':window.DonPierosPackaging.choices(state.active).length?'La caja se suma al elegir para llevar o domicilio.':'Este producto no lleva cobro de empaque.';
     $('[data-quantity="detail"] b').textContent = state.quantity;
     (state.active?.modifiers || []).forEach(modifier => {
       const field = $(`.modifier[data-modifier="${CSS.escape(modifier.id)}"]`);
@@ -595,6 +595,7 @@
       showAvailabilityAlert();
       return toast('Revisa tu pedido', 'Un producto o topping dejó de estar disponible.');
     }
+    if (!['pickup','delivery','dinein'].includes(state.fulfillment)) return guideCheckoutField('[name="fulfillment"]','Selecciona la entrega','Elige cómo quieres recibir tu pedido para continuar.');
     if (state.fulfillment === 'delivery' && state.customer.address.trim().length<5) return guideCheckoutField('[name="address"]','Completa el domicilio','Ingresa una dirección completa para continuar.');
     if (deliveryFeePending()) {
       $('#neighborhood-directory').open=true;
@@ -665,7 +666,7 @@
     if (state.cartStep === 'sending') return;
     if (state.cartStep === 'checkout') { state.cartStep = 'cart'; renderCart(); return; }
     hideOverlay('cart');
-    if (state.cartStep === 'success') { state.cartStep = 'cart'; state.customer = {name:'',phone:'',address:'',neighborhood:'',notes:''}; }
+    if (state.cartStep === 'success') { state.cartStep = 'cart'; state.fulfillment = ''; state.customer = {name:'',phone:'',address:'',neighborhood:'',notes:''}; }
   });
   $('#cart-content').addEventListener('click', event => {
     if(state.cartStep==='success'&&event.target.closest('a.dp-whatsapp,a.order-whatsapp-link'))clearTimeout(state.redirectTimer);
@@ -678,7 +679,7 @@
     const suggestion = event.target.closest('[data-neighborhood]'); if (suggestion) { chooseNeighborhood(suggestion.dataset.neighborhood); return; }
     if (event.target.closest('#copy-payment')) { const method = paymentMethods.find(item => item.id === state.payment); void copyText(method.account_value).then(copied=>{if(copied)toast('Dato copiado',method.account_value);}).catch(() => toast('No pudimos copiar', 'Mantén presionado el dato para copiarlo.')); }
     if (event.target.closest('#continue-shopping') || event.target.closest('#explore-menu')) hideOverlay('cart');
-    if (event.target.closest('#finish-order') || event.target.closest('#success-close')) { hideOverlay('cart'); state.cartStep = 'cart'; state.customer = {name:'',phone:'',address:'',neighborhood:'',notes:''}; }
+    if (event.target.closest('#finish-order') || event.target.closest('#success-close')) { hideOverlay('cart'); state.cartStep = 'cart'; state.fulfillment = ''; state.customer = {name:'',phone:'',address:'',neighborhood:'',notes:''}; }
   });
   $('#cart-content').addEventListener('input', event => {
     if (event.target.name === 'receiptFile') return;

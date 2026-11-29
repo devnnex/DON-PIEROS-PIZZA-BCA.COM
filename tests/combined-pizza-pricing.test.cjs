@@ -78,16 +78,34 @@ test('móvil y escritorio: cambia tarifas visibles, carrito y reedición; mesero
   for(let i=0;i<4;i++){
    await sizeInput(sizeNames[i]).check();
    assert.match(await sizeInput(sizeNames[i]).locator('..').locator('..').innerText(),new RegExp(simplePrices[i].toLocaleString('es-CO').replaceAll('.','\\.')));
-   assert.ok((await page.locator('#detail-total').innerText()).includes((simplePrices[i]+(i<2?2000:4000)).toLocaleString('es-CO')));
+   assert.ok((await page.locator('#detail-total').innerText()).includes(simplePrices[i].toLocaleString('es-CO')));
   }
   await pick('Napolitana').uncheck();await pick('La Pamplonita').check();
   for(let i=0;i<4;i++){
-   await sizeInput(sizeNames[i]).check();assert.ok((await page.locator('#detail-total').innerText()).includes((specialPrices[i]+(i<2?2000:4000)).toLocaleString('es-CO')));
+   await sizeInput(sizeNames[i]).check();assert.ok((await page.locator('#detail-total').innerText()).includes(specialPrices[i].toLocaleString('es-CO')));
    assert.ok((await sizeInput(sizeNames[i]).locator('..').locator('..').innerText()).includes(specialPrices[i].toLocaleString('es-CO')));
   }
   await page.locator('#add-product').click();await page.locator('#nav-cart').click();await page.locator('[data-edit]').click();
   await pick('La Pamplonita').uncheck();await pick('Napolitana').check();await page.locator('#add-product').click();
   assert.equal(await page.evaluate(()=>JSON.parse(localStorage.getItem('don-pieros-cart-v2'))[0].unitPrice),100000);
+
+  await page.locator('#nav-cart').click();
+  assert.equal(await page.locator('.summary-packaging').count(),0);
+  await page.locator('.cart-item [data-qty="plus"]').click();await page.locator('#go-checkout').click();
+  assert.equal(await page.locator('[name="fulfillment"]:checked').count(),0);
+  assert.ok((await page.locator('#checkout-total').innerText()).includes('200.000'));
+  await page.locator('#confirm-order').click();
+  assert.equal(await page.evaluate(()=>document.activeElement.name),'fulfillment');
+  assert.equal(await page.locator('.summary-packaging').count(),0);
+  for(const [mode,expected,fee] of [['pickup','208.000','8.000'],['delivery','208.000','8.000'],['dinein','200.000','']]){
+   await page.locator(`[name="fulfillment"][value="${mode}"]`).locator('..').click();
+   assert.ok((await page.locator('#checkout-total').innerText()).includes(expected));
+   if(fee)assert.ok((await page.locator('.summary-packaging').innerText()).includes(fee));
+   else assert.equal(await page.locator('.summary-packaging').count(),0);
+  }
+  await page.locator('[name="fulfillment"][value="pickup"]').locator('..').click();await page.locator('#cart-back').click();
+  await page.locator('[data-edit]').click();assert.ok((await page.locator('#detail-total').innerText()).includes('208.000'));
+  await page.locator('#product-overlay .sheet-close').click();
   await page.reload();await page.locator('#welcome-close').click();await page.waitForFunction(()=>document.querySelector('#catalog-connection').hidden);
   assert.equal(await page.evaluate(()=>JSON.parse(localStorage.getItem('don-pieros-cart-v2'))[0].unitPrice),100000);
 

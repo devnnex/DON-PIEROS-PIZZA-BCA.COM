@@ -76,7 +76,7 @@ test('cliente móvil y escritorio: precio exacto, sabores sin precio, carrito, r
   await page.locator('[data-category="Pizzas sencillas"]').click();await page.locator(`[data-add="${simple.id}"]`).click();
   const option=page.locator(`input[value="${mini.id}"]`).locator('..').locator('..');
   assert.match(await option.innerText(),/47\.000/);assert.doesNotMatch(await option.innerText(),/90\.000/);
-  await option.click();assert.match(await page.locator('#detail-total').innerText(),/49\.000/,'Solo agrega la caja existente.');
+  await option.click();assert.match(await page.locator('#detail-total').innerText(),/47\.000/,'No suma caja antes de elegir la entrega.');
   await page.locator('#add-product').click();
   mini=h.save('toppings',{...mini,price:48000});
   await page.evaluate(()=>{DonPierosPerformance.remove('catalog','local');DonPierosPerformance.remove('staff-public-catalog','local');});
@@ -86,7 +86,7 @@ test('cliente móvil y escritorio: precio exacto, sabores sin precio, carrito, r
   const receipt=h.call('createOrder',{order:h.order(simple,{items:[{productId:item.productId,quantity:item.quantity,unitPrice:item.unitPrice,selectionIds:item.selections}]})});
   assert.equal(receipt.ok,true,receipt.error);assert.equal(receipt.total,50000);
   await page.locator('#nav-cart').click();await page.locator('[data-edit]').click();
-  assert.equal(await page.locator(`input[value="${mini.id}"]`).isChecked(),true);assert.match(await page.locator('#detail-total').innerText(),/50\.000/);
+  assert.equal(await page.locator(`input[value="${mini.id}"]`).isChecked(),true);assert.match(await page.locator('#detail-total').innerText(),/48\.000/);
   fs.mkdirSync(path.join(root,'artifacts'),{recursive:true});await page.locator('#product-overlay .sheet').screenshot({animations:'disabled',path:path.join(root,`artifacts/precio-tamano-${width}.png`)});
   await page.locator('#product-overlay .sheet-close').click();await page.locator('[data-category="Pizzas especiales"]').click();
   const combined=catalog.products.find(product=>product.name==='Pizza combinada');await page.locator(`[data-add="${combined.id}"]`).click();
