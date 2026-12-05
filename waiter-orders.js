@@ -36,13 +36,15 @@
   let lastIndividual=null;
   let webPick=null;
   let checkoutIndividual=false;
+  const catalogMarkup=new WeakMap();
+  const updateCatalogMarkup=(box,html)=>{if(!box||catalogMarkup.get(box)===html)return;box.innerHTML=html;catalogMarkup.set(box,html);};
   const individualSession=()=>operations().sessions.find(row=>row.id===individualPick?.sessionId&&row.status==='open');
   const selectedLines=()=>individualPick?liveItems(individualSession()).map(item=>({id:item.id,product_id:item.web_product_id||item.menu_item_id,name:item.item_name,quantity:Number(item.quantity),unit_price:Number(item.unit_price),notes:(item.notes||'').split('\n').filter(note=>!window.DonPierosOrderLabels.compact(item.waiter_options?.labels||[]).includes(note)).join('\n'),options:item.waiter_options||{}})):draft?.items||[];
   const orderDelivery=()=>individualPick?api().getIndividualDetails(individualPick.sessionId).fulfillment:draft?.individual?draft.fulfillment||'':'dinein';
   // Share the public menu cache with the storefront. Refresh in the background.
   const menuCache=()=>window.DonPierosPerformance;
   const validCatalog=data=>Array.isArray(data?.products)&&Array.isArray(data?.toppings);
-  const warmCatalogImages=()=>{for(const product of (catalog?.products||[]).filter(product=>product.available).slice(0,6)){const photo=new Image();photo.src=window.DonPierosImages.resolve(product);}};
+  const warmCatalogImages=()=>{if(allowed())void window.DonPierosImages?.preload?.(catalog?.products||[]);};
   let cachedCatalog;try{cachedCatalog=menuCache()?.previewCatalog?.()||menuCache()?.readCatalog?.()||menuCache()?.read('catalog',3*60000,'local');}catch(_){/* Optional cache. */}
   if(validCatalog(cachedCatalog)){catalog=DonPierosCombinedPricing.withChickenFlavor(cachedCatalog);warmCatalogImages();}
   try{if(localStorage.getItem('don_pieros_order_paper')==='58')printWidth=58;}catch(_){}
@@ -97,7 +99,7 @@
   }
   function renderTable(){
     const table=selectedTable===individualTable?{table_name:'Venta individual'}:operations().tables.find(t=>t.id===selectedTable);if(!table)return;
-    root.innerHTML=`<header class="dw-table-head"><button type="button" class="dw-back" data-dw-home>← Mesas</button><div><span class="eyebrow">Tomando pedido</span><h2>${esc(tableLabel(table))}</h2></div><button type="button" class="dw-account-shortcut" data-dw-tab="account">Ver consumo</button></header><div class="dw-tabs"><button type="button" data-dw-tab="menu" class="${tab==='menu'?'active':''}">Carta</button><button type="button" data-dw-tab="account" class="${tab==='account'?'active':''}">Consumo de la mesa</button></div><div id="dw-menu-view" ${tab==='menu'?'':'hidden'}><label class="dw-search"><span>Buscar un producto</span><input type="search" id="dw-product-search" placeholder="Pizza, bebida, lasaña…" value="${esc(query)}" autocomplete="off"></label><div class="dw-categories" id="dw-categories"></div><div class="dw-product-grid" id="dw-products"></div></div><div id="dw-account-view" ${tab==='account'?'':'hidden'}></div><div class="dw-order-footer" id="dw-selection"></div>`;
+    root.innerHTML=`<header class="dw-table-head"><button type="button" class="dw-back" data-dw-home>← Mesas</button><div><span class="eyebrow">Tomando pedido</span><h2>${esc(tableLabel(table))}</h2></div><button type="button" class="dw-account-shortcut qo-view-consumption" data-dw-tab="account">Ver consumo de la mesa</button></header><div class="dw-tabs"><button type="button" data-dw-tab="menu" class="${tab==='menu'?'active':''}">Carta</button><button type="button" data-dw-tab="account" class="${tab==='account'?'active':''}">Consumo de la mesa</button></div><div id="dw-menu-view" ${tab==='menu'?'':'hidden'}><label class="dw-search"><span>Buscar un producto</span><input type="search" id="dw-product-search" placeholder="Pizza, bebida, lasaña…" value="${esc(query)}" autocomplete="off"></label><div class="dw-categories" id="dw-categories"></div><div class="dw-product-grid" id="dw-products"></div></div><div id="dw-account-view" ${tab==='account'?'':'hidden'}></div><div class="dw-order-footer" id="dw-selection"></div>`;
     const workspace=document.createElement('div');workspace.className='qo-workspace';
     $('#dw-menu-view').before(workspace);workspace.append($('#dw-menu-view'));
     const cart=document.createElement('aside');cart.className='qo-cart';cart.id='qo-waiter-cart';cart.setAttribute('aria-label','Pedido actual');workspace.append(cart);
@@ -109,8 +111,8 @@
     if(!$('#dw-products'))return;
     if(!catalog){$('#dw-products').innerHTML=customChoice()+`<div class="dw-empty">${esc(catalogError||'Preparando la carta…')}${catalogError?'<button type="button" class="dw-button" data-dw-reload>Cargar carta</button>':''}</div>`;return;}
     const menu=orderedCatalog(),categories=catalogCategories(menu);
-    $('#dw-categories').innerHTML=categoryButtons(categories,'data-dw-category');
-    $('#dw-products').innerHTML=customChoice()+catalogResults(menu);
+    updateCatalogMarkup($('#dw-categories'),categoryButtons(categories,'data-dw-category'));
+    updateCatalogMarkup($('#dw-products'),customChoice()+catalogResults(menu));
   }
   const orderedCatalog=()=>window.DonPierosMenuOrder?.products(catalog.products)||catalog.products;
   function catalogCategories(menu){
@@ -128,7 +130,7 @@
       return `<h3 class="qo-category-heading"><span>${esc(name)}</span><small>${products.length} ${products.length===1?'producto':'productos'}</small></h3>`+products.map(product=>`<button type="button" class="dw-product" data-dw-product="${esc(product.id)}">${productPhoto(product)}<div><strong>${esc(product.name)}</strong><span>${catalogPriceLabel(product)} <b aria-hidden="true">＋</b></span></div></button>`).join('');
     }).join('');
   }
-  function productPhoto(product){return product.image_url?`<img src="${esc(window.DonPierosImages.resolve(product))}" alt="" loading="lazy" decoding="async">`:'<span class="qo-product-placeholder" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.4"><path d="M4 18 12 3l8 15H4Z"/><path d="M3 19c6 2 12 2 18 0"/><circle cx="11" cy="11" r="1"/><circle cx="14" cy="15" r="1"/></svg></span>';}
+  function productPhoto(product){const url=window.DonPierosImages.resolve(product),reference=window.DonPierosImages.hasOwn?.(product)===false;return `<span class="qo-photo"><img src="${esc(url)}" alt="${esc(product.name)}" loading="lazy" decoding="async">${reference?'<small class="qo-photo-label">Foto de referencia</small>':''}</span>`;}
   function catalogPriceLabel(product){
     const sizes=(product.modifiers||[]).filter(group=>optionRole(group.source)==='size');
     if(catalog?.pricingMode==='size-total-v1'&&sizes.length){
@@ -205,14 +207,14 @@
       finally{loading=null;if(reloadWanted){reloadWanted=false;void loadOrders();}api()?.scheduleStaffCacheRefresh?.();}
     })();return loading;
   }
-  function openTable(id){
+  function openTable(id,{menu=false}={}){
     if(!waiter()||!serviceReady||!operations().tables.some(t=>t.id===id&&t.is_active!==false))return;
-    selectedTable=id;tab='menu';category='';query='';restoreDraft();
+    selectedTable=id;tab=!menu&&liveItems(sessionFor(id)).length?'account':'menu';category='';query='';restoreDraft();
     homeSignature='';renderTable();root.scrollIntoView({block:'start',behavior:'instant'});void loadOrders();void loadCatalog();
   }
   async function startTableOrder(id){
     if(!allowed())return api()?.notify('No tienes permiso para agregar productos a esta mesa.','error');
-    if(waiter()){openTable(id);return;}
+    if(waiter()){openTable(id,{menu:true});return;}
     if(busy)return api().notify('Espera a que termine el envío actual.','error');
     if(!operations().tables.some(table=>table.id===id&&table.is_active!==false))return api().notify('Esta mesa ya no está disponible.','error');
     if(draft&&(draft.items.length||draft.pending||draft.version)&&selectedTable&&selectedTable!==id){review();return api().notify('Termina la comanda actual antes de cambiar de mesa.','error');}
@@ -726,7 +728,7 @@
       const title=individualPick||draft?.individual?'Venta individual':tableLabel(operations().tables.find(table=>table.id===selectedTable));
       const signature=JSON.stringify([rows,recorded,title,locked,session?.id,!!individualPick,!!draft?.individual,draft?.version,waiter()]);
       if(box.dataset.selectionSignature===signature)continue;box.dataset.selectionSignature=signature;
-      box.innerHTML=`<header class="qo-cart-head"><div><small>${esc(title)}</small><h3>${individualPick?'Pedido actual':'Nueva selección'} <span>${count}</span></h3></div><button type="button" class="dw-close qo-cart-close" data-qo-toggle aria-label="Cerrar detalle del pedido">×</button></header><p class="qo-stage">1. Productos <span>→</span> 2. ${individualPick||draft?.individual?'Datos y envío':'Confirmar selección'}</p><div class="qo-cart-lines">${rows.map(line=>`<article class="qo-cart-line"><div class="qo-line-name"><strong>${esc(line.name)}</strong>${quickLineNotes(line)?`<small>${esc(quickLineNotes(line))}</small>`:''}${!line.options?.fulfillment?'<small class="qo-pending">Entrega pendiente de elegir</small>':''}</div><strong class="qo-line-total">${money(line.quantity*line.unit_price)}</strong><div class="qo-line-controls"><button type="button" data-qo-step="-1" data-qo-line="${esc(line.id)}" aria-label="Disminuir ${esc(line.name)}" ${locked||line.quantity<=1?'disabled':''}>−</button><output>${line.quantity}</output><button type="button" data-qo-step="1" data-qo-line="${esc(line.id)}" aria-label="Aumentar ${esc(line.name)}" ${locked||line.quantity>=99?'disabled':''}>+</button><button type="button" data-qo-edit="${esc(line.id)}" ${locked?'disabled':''}>Editar</button><button type="button" data-qo-remove="${esc(line.id)}" aria-label="Quitar ${esc(line.name)}" ${locked||individualPick&&!api().canRemoveIndividualProduct?.()?'disabled':''}>Quitar</button></div></article>`).join('')||'<p class="qo-empty">Selecciona productos de la carta para armar el pedido.</p>'}</div>${recorded.length?`<details class="qo-recorded"><summary>Consumo registrado · ${money(total(recorded))}</summary>${recorded.map(item=>`<p><span>${item.quantity} × ${esc(item.item_name)}</span><b>${money(item.quantity*item.unit_price)}</b></p>`).join('')}<small>Este consumo ya pertenece a la cuenta.</small></details>`:''}<div class="qo-cart-bottom"><div class="qo-total"><span>${individualPick?'Total del pedido':'Total de la selección'}</span><strong>${money(sum)}</strong></div>${individualPick||draft?.individual?'<small>La caja se calcula al elegir la entrega.</small>':''}<button type="button" class="dw-primary" ${individualPick?'data-qo-checkout':'data-qo-review'} ${locked||!rows.length&&!draft?.version?'disabled':''}>${individualPick?'Continuar · datos del cliente':'Confirmar selección'}</button>${individualPick?`<button type="button" class="dw-button qo-secondary" data-qo-charge ${locked||!rows.length?'disabled':''}>Ir al cobro</button>`:!draft?.individual&&session?`<div class="qo-account-actions"><button type="button" class="dw-button" data-dw-account>Ver desglose y acciones</button>${!waiter()?'<button type="button" class="dw-button" data-qo-print>Imprimir comanda completa</button>':''}</div>`:''}</div>`;
+      box.innerHTML=`<header class="qo-cart-head"><div><small>${esc(title)}</small><h3>${individualPick?'Pedido actual':'Nueva selección'} <span>${count}</span></h3></div><button type="button" class="dw-close qo-cart-close" data-qo-toggle aria-label="Cerrar detalle del pedido">×</button></header><p class="qo-stage">1. Productos <span>→</span> 2. ${individualPick||draft?.individual?'Datos y envío':'Confirmar selección'}</p><div class="qo-cart-lines">${rows.map(line=>`<article class="qo-cart-line"><div class="qo-line-name"><strong>${esc(line.name)}</strong>${quickLineNotes(line)?`<small>${esc(quickLineNotes(line))}</small>`:''}${!line.options?.fulfillment?'<small class="qo-pending">Entrega pendiente de elegir</small>':''}</div><strong class="qo-line-total">${money(line.quantity*line.unit_price)}</strong><div class="qo-line-controls"><button type="button" data-qo-step="-1" data-qo-line="${esc(line.id)}" aria-label="Disminuir ${esc(line.name)}" ${locked||line.quantity<=1?'disabled':''}>−</button><output>${line.quantity}</output><button type="button" data-qo-step="1" data-qo-line="${esc(line.id)}" aria-label="Aumentar ${esc(line.name)}" ${locked||line.quantity>=99?'disabled':''}>+</button><button type="button" data-qo-edit="${esc(line.id)}" ${locked?'disabled':''}>Editar</button><button type="button" data-qo-remove="${esc(line.id)}" aria-label="Quitar ${esc(line.name)}" ${locked||individualPick&&!api().canRemoveIndividualProduct?.()?'disabled':''}>Quitar</button></div></article>`).join('')||'<p class="qo-empty">Selecciona productos de la carta para armar el pedido.</p>'}</div>${recorded.length?`<details class="qo-recorded"><summary>Consumo registrado · ${money(total(recorded))}</summary>${recorded.map(item=>`<p><span>${item.quantity} × ${esc(item.item_name)}</span><b>${money(item.quantity*item.unit_price)}</b></p>`).join('')}<small>Este consumo ya pertenece a la cuenta.</small></details>`:''}<div class="qo-cart-bottom"><div class="qo-total"><span>${individualPick?'Total del pedido':'Total de la selección'}</span><strong>${money(sum)}</strong></div>${individualPick||draft?.individual?'<small>La caja se calcula al elegir la entrega.</small>':''}<button type="button" class="dw-primary" ${individualPick?'data-qo-checkout':'data-qo-review'} ${locked||!rows.length&&!draft?.version?'disabled':''}>${individualPick?'Continuar · datos del cliente':'Confirmar selección'}</button>${individualPick?`<button type="button" class="dw-button qo-secondary" data-qo-charge ${locked||!rows.length?'disabled':''}>Ir al cobro</button>`:!draft?.individual&&session?`<div class="qo-account-actions"><button type="button" class="dw-button qo-view-consumption" data-dw-account>Ver consumo de la mesa</button>${!waiter()?'<button type="button" class="dw-button" data-qo-print>Imprimir comanda completa</button>':''}</div>`:''}</div>`;
       const bar=box.parentElement.querySelector('.qo-mobile-bar');
       if(bar)bar.innerHTML=`<button type="button" data-qo-toggle><b>${count} productos · ${money(sum)}</b><small>Ver pedido</small></button><button type="button" ${individualPick?'data-qo-checkout':'data-qo-review'} ${locked||!rows.length&&!draft?.version?'disabled':''}>${individualPick?'Continuar':'Confirmar'}</button>`;
     }
@@ -789,7 +791,7 @@
   async function beginCatalogChoice(replacement=''){
     replacingLine=replacement;$('#dw-review-dialog').close();category='';query='';
     if(individualPick||webPick||draft.managerMode){
-      $('#dw-manager-catalog').innerHTML=`<header class="dw-dialog-head"><div><span class="eyebrow">${esc(tableLabel(operations().tables.find(table=>table.id===selectedTable)))}</span><h2 id="dw-catalog-title">${replacement?'Cambiar producto':'Agregar producto'}</h2></div><button type="button" class="dw-close" data-dw-close aria-label="Cerrar">×</button></header><button type="button" class="dw-button" data-dw-account>Ver consumo de la mesa</button><label class="dw-search">Buscar producto<input type="search" id="dw-manager-search" placeholder="Pizza, bebida, lasaña…"></label><div id="dw-manager-categories" class="dw-categories"></div><div id="dw-manager-products" class="dw-product-grid"></div>`;
+      $('#dw-manager-catalog').innerHTML=`<header class="dw-dialog-head"><div><span class="eyebrow">${esc(tableLabel(operations().tables.find(table=>table.id===selectedTable)))}</span><h2 id="dw-catalog-title">${replacement?'Cambiar producto':'Agregar producto'}</h2></div><button type="button" class="dw-close" data-dw-close aria-label="Cerrar">×</button></header><button type="button" class="dw-button qo-view-consumption" data-dw-account>Ver consumo de la mesa</button><label class="dw-search">Buscar producto<input type="search" id="dw-manager-search" placeholder="Pizza, bebida, lasaña…"></label><div id="dw-manager-categories" class="dw-categories"></div><div id="dw-manager-products" class="dw-product-grid"></div>`;
       if(individualPick){$('#dw-manager-catalog .eyebrow').textContent='Venta individual';$('#dw-manager-catalog [data-dw-account]').remove();$('#dw-catalog-dialog').dataset.individualPicker='1';}
       if(webPick){$('#dw-manager-catalog .eyebrow').textContent=webPick.title;$('#dw-manager-catalog [data-dw-account]').remove();$('#dw-catalog-dialog').dataset.webPicker='1';}
       if(!webPick){
@@ -812,8 +814,8 @@
     if(!$('#dw-manager-products'))return;
     if(!catalog){$('#dw-manager-products').innerHTML=(webPick?'':customChoice())+'<p class="dw-error">'+esc(catalogError||'Preparando la carta…')+'</p>'+(catalogError?'<button type="button" class="dw-button" data-dw-reload>Cargar carta</button>':'');return;}
     const menu=orderedCatalog(),categories=catalogCategories(menu);
-    $('#dw-manager-categories').innerHTML=categoryButtons(categories,'data-dw-manager-category');
-    $('#dw-manager-products').innerHTML=(webPick?'':customChoice())+catalogResults(menu);
+    updateCatalogMarkup($('#dw-manager-categories'),categoryButtons(categories,'data-dw-manager-category'));
+    updateCatalogMarkup($('#dw-manager-products'),(webPick?'':customChoice())+catalogResults(menu));
   }
   function chooseIndividualProduct(sessionId){
     if(waiter()||!allowed()||busy)return;
@@ -873,7 +875,7 @@
     if(target.hasAttribute('data-qo-charge'))openIndividualCheckout(true);
     if(target.hasAttribute('data-qo-print'))void printCompleteTable(selectedTable);
     if(target.hasAttribute('data-dw-custom'))showProduct('custom',replacingLine);
-    if(target.hasAttribute('data-dw-account')){const table=selectedTable;persist();draft=null;selectedTable='';$('#dw-catalog-dialog').close();$('#dw-review-dialog').close();api().openTableAccount(table);}
+    if(target.hasAttribute('data-dw-account')){if(waiter()){tab='account';renderTable();return;}const table=selectedTable;persist();draft=null;selectedTable='';$('#dw-catalog-dialog').close();$('#dw-review-dialog').close();api().openTableAccount(table);}
     if(target.hasAttribute('data-dw-quantity')){const output=$('#dw-product-quantity');output.value=Math.min(draft?.legacy?100:99,Math.max(1,Number(output.value)+Number(target.dataset.dwQuantity)));updateProductOptions();}
     if(target.hasAttribute('data-dw-review')||target.hasAttribute('data-qo-review'))review();
     if(target.dataset.dwEditLine){const line=draft.items.find(item=>item.id===target.dataset.dwEditLine);if(line)showProduct(line.product_id,line.id);}
@@ -975,7 +977,7 @@
   });
   function tick(){
     if(!allowed()||document.hidden)return;
-    const next=api().getToken();if(next!==token){token=next;busy=false;serviceReady=false;orders=[];lastIndividual=null;localWrites.clear();selectedTable='';draft=null;lastSnapshot='';homeSignature='';managerSignature='';sync();void loadCatalog();}
+    const next=api().getToken();if(next!==token){token=next;busy=false;serviceReady=false;orders=[];lastIndividual=null;localWrites.clear();selectedTable='';draft=null;lastSnapshot='';homeSignature='';managerSignature='';sync();warmCatalogImages();void loadCatalog();}
     sync();void loadOrders();
   }
   const editComanda=async(id,removeId='')=>{if(!orders.some(order=>order.id===id))await loadOrders();editOrder(id);if(removeId&&draft?.id===id&&!draft.pending){draft.items=draft.items.filter(item=>item.id!==removeId);persist();renderReview();renderSelection();}void loadOrders();};

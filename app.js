@@ -11568,7 +11568,7 @@ const App = (() => {
     dialog.addEventListener("close", () => { lastSpaceAt = 0; });
   };
 
-  const openConsumptionDialog = (sessionId = "", { pendingTableId = "", quickCheckout = false } = {}) => {
+  const openConsumptionDialog = (sessionId = "", { pendingTableId = "", quickCheckout = false, showCatalog = true } = {}) => {
     const dialog = $("#consumptionDialog");
     const form = $("#consumptionForm");
     if (!dialog || !form) return;
@@ -11609,7 +11609,7 @@ const App = (() => {
     renderLastConsumptionTime(session);
     closeConsumptionProductOptions();
     dialog.showModal();
-    if (table) void window.DonPierosWaiter?.startTableOrder(table.id);
+    if (table && showCatalog && !sessionHasConsumption(session)) void window.DonPierosWaiter?.startTableOrder(table.id);
     void refreshConsumptionInventory();
     window.setTimeout(() => {
       productSearch?.focus({ preventScroll: true });
@@ -14392,9 +14392,8 @@ const App = (() => {
     },
     openTableAccount: (tableId) => {
       const session = state.sessions.find((entry) => entry.table_id === tableId && entry.status === "open");
-      if (session && $("#consumptionDialog")?.open) { renderTableConsumptionPreview(session); setTableConsumptionPreviewVisible(true); }
-      else if (session) openAccountDetailDialog(session.id);
-      else toast("Esta mesa todavía no tiene consumos.", "ok", "table-without-consumption");
+      openConsumptionDialog(session?.id || "", { pendingTableId: session ? "" : tableId, showCatalog: false });
+      if (session) setTableConsumptionPreviewVisible(true);
     },
     getOperations:()=>({tables:normalTables(),sessions:state.sessions,requests:state.requests}),refreshOperations:()=>refreshAdminNow(),scheduleStaffCacheRefresh,applyWaiterResult,previewWaiterRemoval,
     cancelWaiterRemoval:id=>{state.optimisticRequestStates.delete(id);void refreshAdminNow();},

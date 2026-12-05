@@ -3,7 +3,7 @@ const {chromium}=require('playwright-core');
 const {harness}=require('./helpers/don-pieros-gas.cjs');
 const root=path.resolve(__dirname,'..');
 const instrument=source=>source.replace('  return { init };','  return { init, state, createWalkInSale, openConsumptionDialog };').replace('document.addEventListener("DOMContentLoaded", App.init);','window.saleTest=App;');
-async function fixture(width=1440,role='boss'){
+async function fixture(width=1440,role='boss',{photos=false}={}){
   const backend=harness({seedMenu:true}),catalog=backend.call('dp_get_catalog');
   const server=http.createServer((req,res)=>{
     const name=new URL(req.url,'http://local').pathname.slice(1);
@@ -12,8 +12,14 @@ async function fixture(width=1440,role='boss'){
     else{res.writeHead(404);res.end();}
   });
   await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
+  const base='http://127.0.0.1:'+server.address().port;
+  if(photos){
+    catalog.products.find(product=>product.name==='Porción hawaiana').image_url=base+'/images/ejemplos/pizza-hawaiana.webp';
+    catalog.products.find(product=>product.name==='Porción mexicana').image_path='products/porcion-guardada.webp';
+  }
   const browser=await chromium.launch({headless:true,executablePath:process.env.CHROME_PATH||'C:/Program Files/Google/Chrome/Application/chrome.exe'});
   const context=await browser.newContext({viewport:{width,height:950}}),page=await context.newPage(),errors=[];
+  if(photos)await context.route('https://fixture.supabase.co/storage/v1/object/public/product-images/**',route=>route.fulfill({contentType:'image/webp',body:fs.readFileSync(path.join(root,'images/ejemplos/pizza-porcion.webp'))}));
   page.setDefaultTimeout(10000);page.on('pageerror',error=>errors.push(error.message));
   await page.exposeFunction('backendCall',(action,payload)=>backend.call(action,payload));
   await page.goto(`http://127.0.0.1:${server.address().port}/admin.html`);
@@ -34,11 +40,11 @@ async function fixture(width=1440,role='boss'){
       return {data:{orders:[]}};
     }})};
     DonPierosAdmin.refreshOperations=async()=>{};
-    window.DonPierosPerformance={read:key=>key==='catalog'?testCatalog:null};
+    window.DonPierosPerformance={read:key=>key==='catalog'?testCatalog:null,write(){}};
     window.DonPierosImages={resolve:()=> 'data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7'};
     window.DonPierosLanguage={message:error=>error?.message||String(error)};
     window.DonPierosDates={dateTime:value=>String(value)};
-    window.DON_PIEROS_CONFIG={appsScriptUrl:'https://script.google.com/macros/s/fixture/exec'};
+    window.DON_PIEROS_CONFIG={supabaseUrl:'https://fixture.supabase.co',appsScriptUrl:'https://script.google.com/macros/s/fixture/exec'};
     window.fetch=async(_url,options={})=>{
       const {action='',payload={}}=options.body?JSON.parse(options.body):{};
       if(action==='dp_save_individual_sale')return new Response(JSON.stringify(await backendCall(action,payload)),{status:200});
@@ -46,6 +52,10 @@ async function fixture(width=1440,role='boss'){
     };
     window.DonPierosThermal.print=async popup=>{window.printHtml=popup.document.body.innerHTML;return {};};
   },{catalog,role});
+  if(photos){
+    await page.evaluate(()=>{window.preloadImageCalls=0;window.Image=new Proxy(Image,{construct(target,args,newTarget){window.preloadImageCalls++;return Reflect.construct(target,args,newTarget);}});});
+    await page.addScriptTag({path:path.join(root,'product-images.js')});
+  }
   for(const file of ['combined-pizza-pricing.js','pos-additions.js','waiter-orders.js'])await page.addScriptTag({path:path.join(root,file)});
   return {page,catalog,errors,backend,browser,async close(){await browser.close();await new Promise(resolve=>server.close(resolve));}};
 }
@@ -165,7 +175,8 @@ test('mesa ocupada: conserva consumo registrado y nueva selección al cambiar ca
       saleTest.state.sessions.push({id:'occupied',table_id:'table-a',status:'open',session_items:[{id:'previous',item_name:'Consumo anterior',quantity:1,unit_price:12000,status:'served'}]});
       DonPierosWaiter.openTable('table-a');
     });
-    assert.equal(await page.locator('#dw-menu-view').isVisible(),true);
+    assert.equal(await page.locator('#dw-account-view').isVisible(),true,'Una mesa ocupada abre su consumo.');
+    await page.locator('.dw-tabs [data-dw-tab="menu"]').click();
     assert.match(await page.locator('#qo-waiter-cart .qo-recorded').innerText(),/12\.000/);
     await page.locator('[data-dw-category="Porciones"]').click();
     const portion=catalog.products.find(p=>p.name==='Porción hawaiana');
@@ -173,6 +184,7 @@ test('mesa ocupada: conserva consumo registrado y nueva selección al cambiar ca
     await page.locator('[data-dw-category="Bebidas"]').click();
     assert.match(await page.locator('#qo-waiter-cart .qo-cart-lines').innerText(),/hawaiana/i);
     await page.locator('[data-dw-home]').click();await page.locator('[data-dw-table="table-a"]').click();
+    await page.locator('.dw-tabs [data-dw-tab="menu"]').click();
     assert.match(await page.locator('#qo-waiter-cart .qo-cart-lines').innerText(),/hawaiana/i);
     assert.equal(await page.evaluate(()=>saleTest.state.sessions[0].session_items.length),1,'La nueva selección no se registra antes de confirmarla.');
     assert.deepEqual(f.errors,[]);
@@ -188,6 +200,50 @@ test('venta individual: retirar consumos conserva el permiso exclusivo del jefe'
     assert.equal(await page.locator('#qo-manager-cart [data-qo-remove]').isDisabled(),true);
     const rejected=await page.evaluate(()=>{const session=saleTest.state.sessions[0];try{DonPierosAdmin.removeIndividualProduct(session.id,session.session_items[0].id);return false;}catch{return true;}});
     assert.equal(rejected,true);assert.equal(await page.evaluate(()=>saleTest.state.sessions[0].session_items[0].status),'served');
+    assert.deepEqual(f.errors,[]);
+  }finally{await f.close();}
+});
+test('mesa con consumo abre el modal original y vuelve desde la carta con un botón azul',async()=>{
+  for(const width of [1440,390]){
+    const f=await fixture(width),{page}=f;
+    try{
+      await page.evaluate(()=>{
+        saleTest.state.sessions.push({id:'existing',table_id:'table-a',status:'open',session_items:[{id:'previous',item_name:'Pizza anterior',quantity:1,unit_price:36000,status:'served',created_at:new Date().toISOString()}]});
+        saleTest.openConsumptionDialog('existing');
+      });
+      assert.equal(await page.locator('#consumptionDialog').evaluate(dialog=>dialog.open),true);
+      assert.equal(await page.locator('#dw-catalog-dialog').evaluate(dialog=>dialog.open),false);
+      assert.match(await page.locator('#tableConsumptionPreview').innerText(),/36.000/);
+      await page.evaluate(()=>DonPierosWaiter.startTableOrder('table-a'));
+      const back=page.locator('#dw-manager-catalog>.qo-view-consumption');
+      assert.equal(await back.innerText(),'Ver consumo de la mesa');
+      assert.equal(await back.evaluate(node=>getComputedStyle(node).backgroundColor),'rgb(23, 103, 213)');
+      await back.click();
+      await page.waitForFunction(()=>!document.querySelector('#dw-catalog-dialog').open);
+      assert.equal(await page.locator('#consumptionDialog').evaluate(dialog=>dialog.open),true);
+      assert.equal(await page.locator('#accountDetailDialog').evaluate(dialog=>dialog.open),false,'Regresa al mismo modal de atención.');
+      assert.deepEqual(f.errors,[]);
+    }finally{await f.close();}
+  }
+});
+test('la carta rápida hereda URL, ruta e imagen de referencia; conserva los nodos y precargas hasta que cambia la foto',async()=>{
+  const f=await fixture(1440,'boss',{photos:true}),{page,catalog}=f;
+  try{
+    await page.evaluate(()=>saleTest.createWalkInSale());
+    await page.locator('[data-dw-manager-category="Porciones"]').click();
+    const own=catalog.products.find(product=>product.name==='Porción hawaiana'),stored=catalog.products.find(product=>product.name==='Porción mexicana'),reference=catalog.products.find(product=>product.name==='Porción especial');
+    const imageFor=id=>page.locator(`[data-dw-product="${id}"] img`);
+    assert.equal(await imageFor(own.id).getAttribute('src'),own.image_url);
+    assert.equal(await imageFor(stored.id).getAttribute('src'),'https://fixture.supabase.co/storage/v1/object/public/product-images/products/porcion-guardada.webp');
+    assert.equal(await imageFor(reference.id).getAttribute('src'),await page.evaluate(product=>DonPierosImages.resolve(product),reference));
+    assert.equal(await page.locator(`[data-dw-product="${reference.id}"] .qo-photo-label`).innerText(),'Foto de referencia');
+    await page.evaluate(async id=>{await DonPierosImages.preload(testCatalog.products);window.originalPhoto=document.querySelector(`[data-dw-product="${id}"] img`);window.initialPreloads=preloadImageCalls;window.dispatchEvent(new Event('donpieros-catalog-change'));await new Promise(requestAnimationFrame);await new Promise(requestAnimationFrame);},own.id);
+    assert.equal(await page.evaluate(id=>originalPhoto===document.querySelector(`[data-dw-product="${id}"] img`),own.id),true,'Una lectura sin cambios no reconstruye las tarjetas.');
+    assert.equal(await page.evaluate(()=>preloadImageCalls),await page.evaluate(()=>initialPreloads));
+    await page.evaluate(id=>{testCatalog.products.find(product=>product.id===id).image_url=new URL('/images/ejemplos/pizza-carnes.webp?photo-revision=2',location.href).href;window.dispatchEvent(new Event('donpieros-catalog-change'));},own.id);
+    await page.waitForFunction(id=>document.querySelector(`[data-dw-product="${id}"] img`).src.endsWith('/pizza-carnes.webp?photo-revision=2'),own.id);
+    assert.equal(await page.evaluate(id=>originalPhoto===document.querySelector(`[data-dw-product="${id}"] img`),own.id),false);
+    assert.equal(await page.evaluate(()=>preloadImageCalls),await page.evaluate(()=>initialPreloads+1));
     assert.deepEqual(f.errors,[]);
   }finally{await f.close();}
 });
