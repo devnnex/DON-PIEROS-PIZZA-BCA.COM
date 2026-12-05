@@ -6,6 +6,8 @@
     '#dw-product-address','#dw-product-observations','#dw-line-notes','#dw-order-notes',
     '#dw-product-time','#dw-estimated-time','#dw-time-value','#dw-time-observations',
     '#dw-custom-name','#dw-item-name',
+    '#qo-customer-form [name="customer"]','#qo-customer-form [name="address"]',
+    '#qo-customer-form [name="time"]','#qo-customer-form [name="notes"]','#qo-staff-address',
     '#consumptionForm [name="payer_name"]','#consumptionForm [name="item_name"]','#consumptionForm [name="notes"]',
     '#consumptionForm [name="individual_edit_phone"]','#consumptionForm [name="individual_edit_time"]','#consumptionForm [name="individual_edit_observations"]',
     '#dp-order-time-form [name="estimated_time"]','#dp-order-time-form [name="order_observations"]',

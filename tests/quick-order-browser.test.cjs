@@ -1,0 +1,193 @@
+const test=require('node:test'),assert=require('node:assert/strict'),fs=require('node:fs'),path=require('node:path'),http=require('node:http');
+const {chromium}=require('playwright-core');
+const {harness}=require('./helpers/don-pieros-gas.cjs');
+const root=path.resolve(__dirname,'..');
+const instrument=source=>source.replace('  return { init };','  return { init, state, createWalkInSale, openConsumptionDialog };').replace('document.addEventListener("DOMContentLoaded", App.init);','window.saleTest=App;');
+async function fixture(width=1440,role='boss'){
+  const backend=harness({seedMenu:true}),catalog=backend.call('dp_get_catalog');
+  const server=http.createServer((req,res)=>{
+    const name=new URL(req.url,'http://local').pathname.slice(1);
+    if(name==='admin.html'){res.setHeader('Content-Type','text/html; charset=utf-8');res.end(fs.readFileSync(path.join(root,name),'utf8').replace(/<script\b[^>]*>[\s\S]*?<\/script>/g,'').replace('<head>','<head><link rel="stylesheet" href="/style.css">'));}
+    else if(name.endsWith('.css')||name.startsWith('images/')){try{res.end(fs.readFileSync(path.join(root,name)));}catch{res.writeHead(404);res.end();}}
+    else{res.writeHead(404);res.end();}
+  });
+  await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
+  const browser=await chromium.launch({headless:true,executablePath:process.env.CHROME_PATH||'C:/Program Files/Google/Chrome/Application/chrome.exe'});
+  const context=await browser.newContext({viewport:{width,height:950}}),page=await context.newPage(),errors=[];
+  page.setDefaultTimeout(10000);page.on('pageerror',error=>errors.push(error.message));
+  await page.exposeFunction('backendCall',(action,payload)=>backend.call(action,payload));
+  await page.goto(`http://127.0.0.1:${server.address().port}/admin.html`);
+  for(const file of ['admin-customer-inputs.js','individual-sales-sync.js','sales-shift.js','order-labels.js','order-details.js','packaging.js','thermal-print.js','vendor/jspdf.umd.min.js'])await page.addScriptTag({path:path.join(root,file)});
+  await page.addScriptTag({content:instrument(fs.readFileSync(path.join(root,'app.js'),'utf8'))});
+  await page.evaluate(({catalog,role})=>{
+    document.body.classList.add('admin-authenticated');
+    Object.assign(saleTest.state,{page:'admin',currentUser:{id:'qa-'+role,role,full_name:'Caja QA'},authToken:'test',business:{business_name:'Don Pieros',tips_enabled:false},sessions:[],tables:[{id:'table-a',table_number:1,table_name:'Mesa 1',is_active:true},{id:'table-b',table_number:2,table_name:'Mesa 2',is_active:true}],activeAdminSection:'dashboard'});
+    if(role==='waiter')document.querySelector('#service').classList.add('section-active');
+    window.testCatalog=catalog;window.sent=[];window.failSend=false;
+    DonPierosAdmin.db={rpc:(name,payload)=>({abortSignal:async()=>{
+      if(name==='dp_save_waiter_comanda'){
+        sent.push(payload);if(failSend)throw Error('Sin conexión de prueba');
+        const comanda={id:payload.p_comanda_id,table_id:payload.p_table_id,session_id:'session-a',version:1,items:payload.p_items,notes:payload.p_notes,updated_at:new Date().toISOString()};
+        const session={id:'session-a',table_id:payload.p_table_id,status:'open',session_items:payload.p_items.map(line=>({id:line.id,item_name:line.name,quantity:line.quantity,unit_price:line.unit_price,waiter_comanda_id:comanda.id,waiter_options:line.options,waiter_line_notes:line.notes,status:'served'}))};
+        return {data:{comanda,session}};
+      }
+      return {data:{orders:[]}};
+    }})};
+    DonPierosAdmin.refreshOperations=async()=>{};
+    window.DonPierosPerformance={read:key=>key==='catalog'?testCatalog:null};
+    window.DonPierosImages={resolve:()=> 'data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7'};
+    window.DonPierosLanguage={message:error=>error?.message||String(error)};
+    window.DonPierosDates={dateTime:value=>String(value)};
+    window.DON_PIEROS_CONFIG={appsScriptUrl:'https://script.google.com/macros/s/fixture/exec'};
+    window.fetch=async(_url,options={})=>{
+      const {action='',payload={}}=options.body?JSON.parse(options.body):{};
+      if(action==='dp_save_individual_sale')return new Response(JSON.stringify(await backendCall(action,payload)),{status:200});
+      return new Response(JSON.stringify(action.includes('catalog')?{ok:true,...testCatalog}:{ok:true,items:[],orders:[],shifts:[],everInitialized:true}),{status:200});
+    };
+    window.DonPierosThermal.print=async popup=>{window.printHtml=popup.document.body.innerHTML;return {};};
+  },{catalog,role});
+  for(const file of ['combined-pizza-pricing.js','pos-additions.js','waiter-orders.js'])await page.addScriptTag({path:path.join(root,file)});
+  return {page,catalog,errors,backend,browser,async close(){await browser.close();await new Promise(resolve=>server.close(resolve));}};
+}
+test('Quick Order: productos primero, adicionales por porción, edición estable y datos al final en móvil y escritorio',async()=>{
+  for(const width of [1440,768,390,360]){
+    const f=await fixture(width),{page,catalog}=f;
+    try{
+      await page.evaluate(()=>saleTest.createWalkInSale());
+      if(width===1440){
+        const initial=await page.locator('[data-dw-product]').evaluateAll(nodes=>nodes.map(node=>testCatalog.products.find(product=>product.id===node.dataset.dwProduct).category));
+        assert.equal(new Set(initial).size,1,'Al abrir se muestra una sola categoría.');
+        await page.locator('#dw-manager-search').fill('pollo');
+        const results=await page.locator('[data-dw-product]').evaluateAll(nodes=>nodes.map(node=>testCatalog.products.find(product=>product.id===node.dataset.dwProduct).category));
+        assert.ok(new Set(results).size>1,'El buscador consulta toda la carta.');
+        assert.equal(await page.locator('.qo-category-heading').count(),new Set(results).size,'Los resultados se agrupan por categoría.');
+      }
+      await page.locator('[data-dw-manager-category="Porciones"]').click();
+      const portion=catalog.products.find(p=>p.name==='Porción hawaiana');
+      await page.locator(`[data-dw-product="${portion.id}"]`).click();
+      assert.equal(await page.locator('#dw-product-dialog').evaluate(dialog=>dialog.open),false,'Un producto simple se agrega en un toque.');
+      await page.locator(`[data-dw-product="${portion.id}"]`).click();
+      assert.equal(await page.evaluate(()=>saleTest.state.sessions[0].session_items.filter(row=>row.status!=='cancelled').length),1);
+      assert.equal(await page.evaluate(()=>saleTest.state.sessions[0].session_items[0].quantity),2);
+      if(width<761)await page.locator('.qo-mobile-bar [data-qo-toggle]').click();
+      await page.locator('[data-qo-edit]').click();
+      assert.equal(await page.locator('#dw-product-customer').count(),0,'El producto no exige datos de cliente.');
+      await page.locator('.qo-additions summary').click();
+      await page.locator('[data-qo-extra="Pollo"]').fill('1');
+      await page.locator('[data-qo-extra="Pollo"]').dispatchEvent('change');
+      await page.locator('#dw-add-product').click();
+      const line=await page.evaluate(()=>saleTest.state.sessions[0].session_items[0]);
+      assert.equal(line.unit_price,portion.price+1000);assert.equal((line.notes.match(/Adicionales:/g)||[]).length,1);
+      await page.locator('[data-qo-edit]').click();
+      await page.locator('#dw-add-product').click();
+      assert.equal(await page.evaluate(()=>saleTest.state.sessions[0].session_items[0].unit_price),portion.price+1000,'Editar no acumula otra vez el adicional.');
+      assert.equal(await page.locator('#dw-catalog-dialog').evaluate(node=>node.scrollWidth<=node.clientWidth+1),true,'El catálogo no desborda la pantalla.');
+      fs.mkdirSync(path.join(root,'artifacts'),{recursive:true});
+      await page.locator('#dw-catalog-dialog').screenshot({path:path.join(root,`artifacts/quick-order-${width}.png`)});
+      await page.locator('#dw-manager-search').fill('no existe');
+      assert.equal(await page.locator('[data-dw-product]').count(),0);assert.match(await page.locator('#qo-manager-cart').innerText(),/hawaiana/i);
+      await page.locator('#dw-manager-search').fill('');
+      if(width<761)await page.locator('.qo-cart-close').click();
+      await page.locator(width<761?'.qo-mobile-bar [data-qo-checkout]':'#qo-manager-cart [data-qo-checkout]').click();
+      await page.locator('#qo-customer-form [type=submit]').click();
+      assert.equal(await page.locator('#dw-review-dialog').evaluate(dialog=>dialog.open),true);
+      await page.locator('#qo-customer-form [name=customer]').fill('Laura');
+      await page.locator('#qo-customer-form [name=phone]').fill('3001234567');
+      await page.locator('#qo-customer-form [name=fulfillment]').selectOption('delivery');
+      await page.locator('#qo-customer-form [name=address]').fill('Calle 10 # 20-30');
+      await page.locator('#qo-customer-form [name=notes]').fill('Salsa aparte');
+      assert.match(await page.locator('#qo-final-total').innerText(),new RegExp(((portion.price+1500)*2).toLocaleString('es-CO').replace(/\./g,'\\.')));
+      assert.equal(await page.locator('#dw-review-dialog').evaluate(node=>node.scrollWidth<=node.clientWidth+1),true);
+      await page.locator('#qo-customer-form [data-dw-close]').first().click();
+      await page.locator(width<761?'.qo-mobile-bar [data-qo-checkout]':'#qo-manager-cart [data-qo-checkout]').click();
+      assert.equal(await page.locator('#qo-customer-form [name=customer]').inputValue(),'LAURA');
+      await page.locator('#qo-customer-form [type=submit]').click();
+      await page.waitForFunction(()=>!document.querySelector('#dw-review-dialog').open).catch(async error=>{throw Error(error.message+' · '+await page.locator('#qo-checkout-error').innerText()+' · '+JSON.stringify(f.errors));});
+      const saved=await page.evaluate(()=>saleTest.state.sessions[0]);
+      assert.equal(saved.session_items[0].unit_price,portion.price+1500);assert.equal(saved.customer_phone,'3001234567');
+      assert.equal((saved.session_items[0].notes.match(/Adicionales:/g)||[]).length,1);
+      assert.equal(await page.evaluate(()=>(printHtml.match(/Adicionales:/gi)||[]).length),1,'La comanda imprime los adicionales una sola vez.');
+      assert.ok(f.backend.sheets.get('Ventas_Individuales')||f.backend.sheets.size>0);
+      assert.deepEqual(f.errors,[]);
+    }finally{await f.close();}
+  }
+});
+test('Quick Order: mesa, variantes y adicional de $5.000 conservan la selección al fallar el envío',async()=>{
+  const f=await fixture(),{page,catalog}=f;
+  try{
+    await page.evaluate(()=>saleTest.openConsumptionDialog('',{pendingTableId:'table-a'}));
+    assert.equal(await page.locator('#dw-catalog-dialog').evaluate(dialog=>dialog.open),true,'Abrir la mesa entra directamente al catálogo.');
+    const pizza=catalog.products.find(p=>p.name==='Pizza La Pamplonita');
+    await page.locator(`[data-dw-product="${pizza.id}"]`).click();
+    await page.locator('#dw-add-product').click();
+    assert.match(await page.locator('#dw-product-error').innerText(),/obligatorias/);
+    const option=catalog.toppings.find(row=>row.kind===pizza.modifiers[0].source&&row.name.startsWith('Mini'));
+    await page.locator(`#dw-product-body input[value="${option.id}"]`).check();
+    await page.locator('.qo-additions summary').click();await page.locator('[data-qo-extra="Salami"]').fill('1');await page.locator('[data-qo-extra="Salami"]').dispatchEvent('change');
+    await page.locator('#dw-add-product').click();
+    assert.equal(await page.locator('#dw-catalog-dialog').evaluate(dialog=>dialog.open),true);
+    assert.match(await page.locator('#qo-manager-cart').innerText(),/Adicionales: Salami/);
+    await page.locator('#qo-manager-cart [data-qo-review]').click();
+    await page.evaluate(()=>failSend=true);await page.locator('#dw-send-order').click();
+    await page.waitForFunction(()=>document.querySelector('#dw-send-error').textContent.includes('Sin conexión'));
+    const payload=await page.evaluate(()=>sent[0]);
+    assert.equal(payload.p_items[0].unit_price,5000+Number(option.price));
+    assert.match(payload.p_items[0].notes,/Adicionales: Salami · \$5\.000 c\/u/);
+    assert.equal(await page.locator('.dw-review-lines article').count(),1);assert.deepEqual(f.errors,[]);
+  }finally{await f.close();}
+});
+test('mesero móvil: pedido individual sin datos iniciales y dirección exigida al enviar',async()=>{
+  const f=await fixture(390,'waiter'),{page,catalog}=f;
+  try{
+    await page.evaluate(()=>{DonPierosAdmin.createStaffOrder=async order=>{sent.push(order);return {orderId:'QA-1',total:order.items.reduce((sum,item)=>sum+item.unitPrice*item.quantity,0)};};});
+    await page.locator('[data-dw-individual]').click();
+    await page.locator('[data-dw-category="Porciones"]').click();
+    const portion=catalog.products.find(p=>p.name==='Porción hawaiana');
+    await page.locator(`[data-dw-product="${portion.id}"]`).click();
+    await page.locator('[data-dw-review]').click();
+    await page.locator('#dw-send-order').click();assert.match(await page.locator('#dw-send-error').innerText(),/entrega/);
+    await page.locator('#dw-individual-customer').fill('Carlos');
+    await page.locator('#dw-individual-phone').fill('3001234567');
+    await page.locator('#qo-staff-delivery').selectOption('delivery');
+    await page.locator('#dw-send-order').click();assert.match(await page.locator('#dw-send-error').innerText(),/dirección/);
+    await page.locator('#qo-staff-address').fill('Carrera 10 # 5-20');
+    await page.locator('#dw-send-order').click();
+    await page.waitForFunction(()=>!document.querySelector('#dw-review-dialog').open);
+    const sent=await page.evaluate(()=>window.sent);assert.equal(sent.length,1);assert.equal(sent[0].address,'CARRERA 10 # 5-20');
+    assert.equal(sent[0].items[0].unitPrice,portion.price);assert.equal(sent[0].items[0].fulfillment,'delivery');
+    assert.equal(await page.locator('[data-qo-charge]').count(),0,'El mesero no recibe accesos de cobro.');assert.deepEqual(f.errors,[]);
+  }finally{await f.close();}
+});
+test('mesa ocupada: conserva consumo registrado y nueva selección al cambiar categoría y volver a abrir',async()=>{
+  const f=await fixture(1440,'waiter'),{page,catalog}=f;
+  try{
+    await page.evaluate(()=>{
+      saleTest.state.sessions.push({id:'occupied',table_id:'table-a',status:'open',session_items:[{id:'previous',item_name:'Consumo anterior',quantity:1,unit_price:12000,status:'served'}]});
+      DonPierosWaiter.openTable('table-a');
+    });
+    assert.equal(await page.locator('#dw-menu-view').isVisible(),true);
+    assert.match(await page.locator('#qo-waiter-cart .qo-recorded').innerText(),/12\.000/);
+    await page.locator('[data-dw-category="Porciones"]').click();
+    const portion=catalog.products.find(p=>p.name==='Porción hawaiana');
+    await page.locator(`[data-dw-product="${portion.id}"]`).click();
+    await page.locator('[data-dw-category="Bebidas"]').click();
+    assert.match(await page.locator('#qo-waiter-cart .qo-cart-lines').innerText(),/hawaiana/i);
+    await page.locator('[data-dw-home]').click();await page.locator('[data-dw-table="table-a"]').click();
+    assert.match(await page.locator('#qo-waiter-cart .qo-cart-lines').innerText(),/hawaiana/i);
+    assert.equal(await page.evaluate(()=>saleTest.state.sessions[0].session_items.length),1,'La nueva selección no se registra antes de confirmarla.');
+    assert.deepEqual(f.errors,[]);
+  }finally{await f.close();}
+});
+test('venta individual: retirar consumos conserva el permiso exclusivo del jefe',async()=>{
+  const f=await fixture(1440,'admin'),{page,catalog}=f;
+  try{
+    await page.evaluate(()=>saleTest.createWalkInSale());
+    await page.locator('[data-dw-manager-category="Porciones"]').click();
+    const portion=catalog.products.find(p=>p.name==='Porción hawaiana');
+    await page.locator(`[data-dw-product="${portion.id}"]`).click();
+    assert.equal(await page.locator('#qo-manager-cart [data-qo-remove]').isDisabled(),true);
+    const rejected=await page.evaluate(()=>{const session=saleTest.state.sessions[0];try{DonPierosAdmin.removeIndividualProduct(session.id,session.session_items[0].id);return false;}catch{return true;}});
+    assert.equal(rejected,true);assert.equal(await page.evaluate(()=>saleTest.state.sessions[0].session_items[0].status),'served');
+    assert.deepEqual(f.errors,[]);
+  }finally{await f.close();}
+});

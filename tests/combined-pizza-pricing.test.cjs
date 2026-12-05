@@ -200,6 +200,7 @@ test('comandas, ventas individuales y agregar consumo usan Solo pollo sencillo y
   for(let i=0;i<4;i++){
    await pick(size(sizeNames[i]).id).check();assert.ok((await page.locator('#dw-product-price').innerText()).includes(simplePrices[i].toLocaleString('es-CO')),mode+' sencilla '+sizeNames[i]);
   }
+  if(await page.locator('.qo-product-optional summary').count())await page.locator('.qo-product-optional summary').click();
   await page.locator('#dw-unit-price').fill('12345');await pick(flavor('Hawaiana').id).uncheck();await pick(flavor('La Pamplonita').id).check();
   assert.equal(await page.locator('#dw-unit-price').inputValue(),'');
   for(let i=0;i<4;i++){

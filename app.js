@@ -11609,6 +11609,7 @@ const App = (() => {
     renderLastConsumptionTime(session);
     closeConsumptionProductOptions();
     dialog.showModal();
+    if (table) void window.DonPierosWaiter?.startTableOrder(table.id);
     void refreshConsumptionInventory();
     window.setTimeout(() => {
       productSearch?.focus({ preventScroll: true });
@@ -14353,11 +14354,24 @@ const App = (() => {
       const notes=window.DonPierosOrderLabels.compact([...labels,line.notes].filter(Boolean)).join('\n');
       if(!line.name||!Number.isInteger(line.quantity)||line.quantity<1||line.quantity>99||!Number.isSafeInteger(line.unit_price)||line.unit_price<0||notes.length>500)throw Error('Revisa los datos del producto.');
       const now=new Date().toISOString(),matched=state.items.find(item=>item.id===line.product_id);
-      session.session_items.push({id:line.id,session_id:sessionId,table_id:null,menu_item_id:matched?.id||null,web_product_id:line.product_id,item_name:line.name,quantity:line.quantity,unit_price:line.unit_price,notes,waiter_options:line.options,status:'served',created_at:now,updated_at:now});
+      const previous=session.session_items.find(item=>item.id===line.id&&item.status!=='cancelled');
+      if(previous&&!consumptionChangeAllowed(session,line.id,{quantity:line.quantity,unit_price:line.unit_price}))throw Error('El consumo no puede quedar por debajo de los abonos.');
+      const saved={id:line.id,session_id:sessionId,table_id:null,menu_item_id:matched?.id||null,web_product_id:line.product_id,item_name:line.name,quantity:line.quantity,unit_price:line.unit_price,notes,waiter_options:line.options,status:'served',created_at:previous?.created_at||now,updated_at:now};
+      if(previous)session.session_items=session.session_items.map(item=>item.id===line.id?saved:item);else session.session_items.push(saved);
       if(line.options?.fulfillment)session.fulfillment=line.options.fulfillment;
       session.updated_at=now;state.optimisticSessionStates.set(session.id,{mode:'upsert',localOnly:true,session});
       persistWalkInDrafts();renderAdminLive();
     },
+    removeIndividualProduct: (sessionId,itemId) => {
+      const session=state.sessions.find(row=>row.id===sessionId&&row.status==='open');
+      if(!canDeleteRecords())throw Error('Tu usuario no tiene permiso para retirar consumos registrados.');
+      if(!isManager()||!isLocalWalkInSession(session)||session.web_order_id||state.checkoutAccounts?.has(sessionId))throw Error('Esta venta ya no está disponible.');
+      if(!consumptionChangeAllowed(session,itemId,{status:'cancelled'}))throw Error('El consumo no puede quedar por debajo de los abonos.');
+      session.session_items=session.session_items.map(item=>item.id===itemId?{...item,status:'cancelled',updated_at:new Date().toISOString()}:item);
+      if(sessionTotal(session)===0)session.session_payments=[];
+      session.updated_at=new Date().toISOString();state.optimisticSessionStates.set(session.id,{mode:'upsert',localOnly:true,session});persistWalkInDrafts();renderAdminLive();
+    },
+    canRemoveIndividualProduct: canDeleteRecords,
     refreshReception: () => {renderIndividualSales();renderAlerts();},
     matchesIndividualCustomer,
     setStaffIndividualCount: (count,visibleCount=count) => {const value=Math.max(0,Number(count)||0),visible=Math.max(0,Number(visibleCount)||0);if(state.staffIndividualCount!==value||state.staffIndividualVisibleCount!==visible){state.staffIndividualCount=value;state.staffIndividualVisibleCount=visible;renderIndividualSales();}},

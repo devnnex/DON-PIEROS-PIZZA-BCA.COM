@@ -7,7 +7,7 @@ const instrument=source=>source.replace('  return { init };','  return { init, s
 test('venta individual: datos persistentes, domicilio con caja y retorno al catálogo; comanda con observaciones primero y subrayado',async()=>{
  const server=http.createServer((req,res)=>{
   const name=new URL(req.url,'http://local').pathname.slice(1);
-  if(name==='admin.html'){res.setHeader('Content-Type','text/html; charset=utf-8');res.end(fs.readFileSync(path.join(root,name),'utf8').replace(/<script\b[^>]*>[\s\S]*?<\/script>/g,'').replace('</head>','<link rel="stylesheet" href="/style.css"></head>'));}
+  if(name==='admin.html'){res.setHeader('Content-Type','text/html; charset=utf-8');res.end(fs.readFileSync(path.join(root,name),'utf8').replace(/<script\b[^>]*>[\s\S]*?<\/script>/g,'').replace('<head>','<head><link rel="stylesheet" href="/style.css">'));}
   else if(name.endsWith('.css')||name==='images/don-pieros-logo.png'){res.setHeader('Content-Type',name.endsWith('.png')?'image/png':'text/css');res.end(fs.readFileSync(path.join(root,name)));}
   else{res.writeHead(404);res.end();}
  });
@@ -44,52 +44,30 @@ test('venta individual: datos persistentes, domicilio con caja y retorno al cat�
   await page.evaluate(()=>saleTest.createWalkInSale());
   assert.equal(await page.locator('#paymentDialog').evaluate(node=>node.open),false,'Nueva venta abre la carta directamente.');
   await page.locator('[data-dw-product="pizza"]').click();
-  await page.locator('#dw-product-customer').fill('Laura');
-  assert.equal(await page.locator('#dw-product-customer').inputValue(),'LAURA','El nombre escrito se convierte realmente a mayúsculas.');
-  await page.locator('#dw-product-time').fill('25 minutos');
-  await page.locator('#dw-product-observations').fill('Entregar en portería.\nSalsa aparte.');
-  assert.equal(await page.locator('#dw-product-observations').evaluate(node=>getComputedStyle(node).textDecorationLine),'none','El subrayado se reserva para la impresión.');
-  if(width>600){
-   const alignment=await page.evaluate(()=>{const name=document.querySelector('#dw-product-customer').getBoundingClientRect(),time=document.querySelector('#dw-product-time').getBoundingClientRect();return {top:Math.abs(name.top-time.top),height:Math.abs(name.height-time.height)};});
-   assert.ok(alignment.top<1,'Nombre y tiempo comienzan a la misma altura.');assert.ok(alignment.height<1,'Los inputs tienen la misma altura.');
-  }
+  assert.equal(await page.locator('#dw-product-dialog').evaluate(node=>node.open),false,'Los productos simples se agregan en un toque.');
+  if(width<761)await page.locator('.qo-mobile-bar [data-qo-toggle]').click();
+  await page.locator('[data-qo-edit]').click();
+  assert.equal(await page.locator('#dw-product-customer').count(),0,'Los datos del cliente se solicitan al final.');
   await page.locator('#dw-line-notes').fill('Bien dorada');
   await page.locator('#dw-add-product').click();
-  assert.equal(await page.locator('#dw-product-dialog').evaluate(node=>node.open),true,'La entrega es obligatoria.');
-  await page.locator('#dw-fulfillment').selectOption('delivery');
-  assert.equal(await page.locator('#dw-product-address').isVisible(),true,'Domicilio muestra la dirección debajo de Entrega.');
-  await page.locator('#dw-product-address').fill('Calle 10 # 20-30');
-  assert.match(await page.locator('#dw-packaging-summary').innerText(),/2\.000/);
-  assert.match(await page.locator('#dw-product-price').innerText(),/22\.000/);
-  await page.locator('#dw-add-product').click();
-  assert.equal(await page.locator('#dw-product-dialog').evaluate(node=>node.open),true,'El teléfono es obligatorio antes de agregar productos.');
-  assert.equal(await page.locator('#dw-product-phone').isVisible(),true);
-  await page.locator('#dw-product-phone').fill('123');
-  assert.equal(await page.locator('#dw-product-phone').evaluate(node=>node.checkValidity()),false);
-  await page.locator('#dw-product-phone').fill('300 123 4567');
-  await page.locator('#dw-add-product').click();
-  await page.waitForFunction(()=>!document.querySelector('#dw-product-dialog').open);
-  assert.equal(await page.locator('#dw-catalog-dialog').evaluate(node=>node.open),true);
-  assert.equal(await page.locator('#paymentDialog').evaluate(node=>node.open),false);
+  if(width<761)await page.locator('.qo-cart-close').click();
+  await page.locator('[data-dw-manager-category="Bebidas"]').click();
   await page.locator('[data-dw-product="drink"]').click();
-  assert.equal(await page.locator('#dw-product-customer').inputValue(),'LAURA');
-  assert.equal(await page.locator('#dw-product-phone').inputValue(),'3001234567','El teléfono se conserva al agregar otro producto.');
-  await page.locator('#dw-product-phone').fill('');
-  assert.equal(await page.evaluate(()=>DonPierosAdmin.getIndividualDetails('walk-in-test').phone),'3001234567','Editar otro producto no borra el teléfono válido ya guardado.');
-  await page.locator('#dw-product-phone').fill('3001234567');
-  assert.equal(await page.locator('#dw-product-time').inputValue(),'25 MINUTOS');
-  assert.equal(await page.locator('#dw-product-observations').inputValue(),'ENTREGAR EN PORTERÍA.\nSALSA APARTE.');
-  await page.locator('#dw-fulfillment').selectOption('delivery');
-  assert.equal(await page.locator('#dw-product-address').inputValue(),'CALLE 10 # 20-30','La dirección se conserva al agregar productos a la misma venta.');
-  assert.match(await page.locator('#dw-product-price').innerText(),/4\.000/,'La bebida no cobra caja.');
-  assert.equal(await page.locator('#dw-product-dialog').evaluate(node=>node.scrollWidth<=node.clientWidth+1),true);
-  fs.mkdirSync(path.join(root,'artifacts'),{recursive:true});
-  await page.locator('.dw-comanda-fields').screenshot({path:path.join(root,`artifacts/venta-datos-cliente-${width}.png`)});
-  await page.locator('#dw-product-dialog').screenshot({path:path.join(root,`artifacts/venta-producto-${width}.png`)});
-  await page.locator('#dw-add-product').click();
-  await page.waitForFunction(()=>!document.querySelector('#dw-product-dialog').open);
-  await page.locator('#dw-catalog-dialog [data-dw-close]').click();
-  assert.equal(await page.locator('#paymentDialog').evaluate(node=>node.open),false,'Cerrar la carta no abre el cobro.');
+  await page.locator(width<761?'.qo-mobile-bar [data-qo-checkout]':'#qo-manager-cart [data-qo-checkout]').click();
+  await page.locator('#qo-customer-form [name=customer]').fill('Laura');
+  await page.locator('#qo-customer-form [name=phone]').fill('3001234567');
+  await page.locator('#qo-customer-form [name=time]').fill('25 minutos');
+  await page.locator('#qo-customer-form [name=notes]').fill('Entregar en portería.\nSalsa aparte.');
+  await page.locator('#qo-customer-form [name=fulfillment]').selectOption('delivery');
+  await page.locator('#qo-customer-form [name=address]').fill('Calle 10 # 20-30');
+  assert.equal(await page.locator('#qo-customer-form [name=customer]').inputValue(),'LAURA');
+  assert.equal(await page.locator('#dw-review-dialog').evaluate(node=>node.scrollWidth<=node.clientWidth+1),true);
+  await page.locator('#dw-review-dialog').screenshot({path:path.join(root,`artifacts/venta-datos-cliente-${width}.png`)});
+  await page.locator('#qo-customer-form [data-dw-close]').first().click();
+  if(width<761)await page.locator('.qo-mobile-bar [data-qo-toggle]').click();
+  await page.locator('#qo-manager-cart [data-qo-charge]').click();
+  await page.locator('#qo-customer-form [type=submit]').click();
+  await page.waitForFunction(()=>document.querySelector('#paymentDialog').open);
   await page.evaluate(()=>saleTest.openPaymentDialog('walk-in-test'));
   const paymentHeadingGap=await page.locator('#paymentForm').evaluate(form=>{
    const heading=form.querySelector('.section-head').getBoundingClientRect(),summary=form.querySelector('.payment-summary').getBoundingClientRect();
@@ -129,13 +107,13 @@ test('venta individual: datos persistentes, domicilio con caja y retorno al cat�
   const printCheck=await printPage.evaluate(()=>({
    before:!!(document.querySelector('.notes').compareDocumentPosition(document.querySelector('article'))&Node.DOCUMENT_POSITION_FOLLOWING),
    notes:document.querySelector('.notes').textContent,
-   delivery:[...document.querySelectorAll('article .comanda-underline')].some(node=>node.textContent==='Domicilio'),
-   styles:[...document.querySelectorAll('.notes .comanda-underline,article .comanda-underline')].map(node=>{const s=getComputedStyle(node);return {color:s.color,line:s.textDecorationLine,green:s.textDecorationColor,bold:Number(s.fontWeight)};})
+   delivery:[...document.querySelectorAll('.fulfillment .comanda-underline')].some(node=>node.textContent==='Domicilio'),
+   styles:[...document.querySelectorAll('.notes .comanda-underline,article .comanda-underline,.fulfillment .comanda-underline')].map(node=>{const s=getComputedStyle(node);return {color:s.color,line:s.textDecorationLine,green:s.textDecorationColor,bold:Number(s.fontWeight)};})
   }));
   assert.equal(printCheck.before,true);assert.match(printCheck.notes,/ENTREGAR EN PORTERÍA/);assert.equal(printCheck.delivery,true);
   assert.equal(await printPage.locator('.delivery-address').innerText(),'Dirección: CALLE 10 # 20-30');
   assert.match(await printPage.locator('body').innerText(),/Teléfono: 3001234567/);
-  assert.ok(printCheck.styles.length>=3);for(const style of printCheck.styles){assert.equal(style.color,'rgb(0, 0, 0)');assert.equal(style.line,'underline');assert.equal(style.green,'rgb(33, 134, 83)');assert.ok(style.bold>=800);}
+  assert.ok(printCheck.styles.length>=2);for(const style of printCheck.styles){assert.equal(style.color,'rgb(0, 0, 0)');assert.equal(style.line,'underline');assert.equal(style.green,'rgb(33, 134, 83)');assert.ok(style.bold>=800);}
   const paperWidth=width===390?58:80;
   const pdf=await page.evaluate(async paperWidth=>{
    const {pdf,width,height}=await DonPierosThermal.createPdf(printTarget,paperWidth);
@@ -162,7 +140,7 @@ test('venta individual: datos persistentes, domicilio con caja y retorno al cat�
    saleTest.openConsumptionDialog('table-account');
   });
   assert.equal(await page.locator('[name="individual_edit_phone"]').isDisabled(),true,'Editar una venta individual no bloquea después el consumo de una mesa con un campo oculto obligatorio.');
-  await page.evaluate(()=>document.querySelector('#consumptionDialog').close());
+  await page.evaluate(()=>{document.querySelectorAll('.dw-dialog[open]').forEach(dialog=>dialog.close());document.querySelector('#consumptionDialog').close();});
   assert.equal(await page.evaluate(()=>saleTest.holdIndividualSale()),true,'Guardar pendiente usa los datos del producto sin depender de inputs eliminados.');
   await page.evaluate(()=>{
    const session=saleTest.state.sessions[0];session.payer_name='lily silva';session.session_items=[{...session.session_items[0],item_name:'Pizza combinada',unit_price:100000,
@@ -182,12 +160,11 @@ test('venta individual: datos persistentes, domicilio con caja y retorno al cat�
   assert.equal(await printPage.evaluate(()=>document.body.scrollWidth<=Math.ceil(document.body.getBoundingClientRect().width)+1),true);
   await printPage.locator('body').screenshot({path:path.join(root,`artifacts/venta-combinada-${paperWidth}mm.png`)});
   await page.evaluate(()=>DonPierosWaiter.chooseIndividualProduct('walk-in-test'));
+  await page.locator('[data-dw-manager-category="Bebidas"]').click();
   await page.locator('[data-dw-product="drink"]').click();
-  await page.locator('#dw-fulfillment').selectOption('pickup');
-  assert.equal(await page.locator('#dw-send-print').isVisible(),true);
-  const actions=await page.locator('.dw-individual-actions').evaluate(node=>({overflow:node.scrollWidth>node.clientWidth+1,count:node.querySelectorAll('button').length}));
-  assert.equal(actions.overflow,false);assert.equal(actions.count,2);
-  await page.locator('#dw-send-print').click();
+  await page.locator(width<761?'.qo-mobile-bar [data-qo-checkout]':'#qo-manager-cart [data-qo-checkout]').click();
+  await page.locator('#qo-customer-form [name=fulfillment]').selectOption('pickup');
+  await page.locator('#qo-customer-form [type=submit]').click();
   await page.waitForFunction(()=>!document.querySelector('#dw-catalog-dialog').open);
   assert.equal(await page.locator('#paymentDialog').evaluate(node=>node.open),false,'Enviar e imprimir no abre el formulario de cobro.');
   const shared=backend.call('dp_get_orders',{includeIndividuals:true}).individualSales;
