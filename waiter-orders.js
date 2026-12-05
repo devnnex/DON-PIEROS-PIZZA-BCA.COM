@@ -219,7 +219,8 @@
     if(!operations().tables.some(table=>table.id===id&&table.is_active!==false))return api().notify('Esta mesa ya no está disponible.','error');
     if(draft&&(draft.items.length||draft.pending||draft.version)&&selectedTable&&selectedTable!==id){review();return api().notify('Termina la comanda actual antes de cambiar de mesa.','error');}
     selectedTable=id;restoreDraft();draft.managerMode=true;persist();
-    if(draft.items.length||draft.pending||draft.version)review();else void beginCatalogChoice();
+    $('#consumptionDialog')?.close();$('#accountDetailDialog')?.close();
+    if(draft.pending||draft.version)review();else void beginCatalogChoice();
     void loadCatalog();
   }
   function showProduct(id,lineId=''){
@@ -795,6 +796,9 @@
       if(individualPick){$('#dw-manager-catalog .eyebrow').textContent='Venta individual';$('#dw-manager-catalog [data-dw-account]').remove();$('#dw-catalog-dialog').dataset.individualPicker='1';}
       if(webPick){$('#dw-manager-catalog .eyebrow').textContent=webPick.title;$('#dw-manager-catalog [data-dw-account]').remove();$('#dw-catalog-dialog').dataset.webPicker='1';}
       if(!webPick){
+      const header=$('#dw-manager-catalog .dw-dialog-head'),actions=document.createElement('div');actions.className='qo-header-actions';
+      const close=header.querySelector('[data-dw-close]'),back=$('#dw-manager-catalog [data-dw-account]');
+      header.append(actions);if(back)actions.append(back);actions.append(close);
       const workspace=document.createElement('div');workspace.className='qo-workspace';
       const menu=document.createElement('div');menu.className='qo-catalog';
       const cart=document.createElement('aside');cart.className='qo-cart';cart.id='qo-manager-cart';cart.setAttribute('aria-label','Pedido actual');

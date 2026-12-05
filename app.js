@@ -11608,11 +11608,11 @@ const App = (() => {
     renderTableConsumptionPreview(session);
     renderLastConsumptionTime(session);
     closeConsumptionProductOptions();
-    dialog.showModal();
-    if (table && showCatalog && !sessionHasConsumption(session)) void window.DonPierosWaiter?.startTableOrder(table.id);
+    if (table && showCatalog && !sessionHasConsumption(session) && window.DonPierosWaiter?.startTableOrder) void window.DonPierosWaiter.startTableOrder(table.id);
+    else dialog.showModal();
     void refreshConsumptionInventory();
     window.setTimeout(() => {
-      productSearch?.focus({ preventScroll: true });
+      if (dialog.open) productSearch?.focus({ preventScroll: true });
     }, 0);
   };
 

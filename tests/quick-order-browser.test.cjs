@@ -2,7 +2,7 @@ const test=require('node:test'),assert=require('node:assert/strict'),fs=require(
 const {chromium}=require('playwright-core');
 const {harness}=require('./helpers/don-pieros-gas.cjs');
 const root=path.resolve(__dirname,'..');
-const instrument=source=>source.replace('  return { init };','  return { init, state, createWalkInSale, openConsumptionDialog };').replace('document.addEventListener("DOMContentLoaded", App.init);','window.saleTest=App;');
+const instrument=source=>source.replace('  return { init };','  return { init, state, createWalkInSale, openConsumptionDialog, openScannedTable };').replace('document.addEventListener("DOMContentLoaded", App.init);','window.saleTest=App;');
 async function fixture(width=1440,role='boss',{photos=false}={}){
   const backend=harness({seedMenu:true}),catalog=backend.call('dp_get_catalog');
   const server=http.createServer((req,res)=>{
@@ -215,7 +215,7 @@ test('mesa con consumo abre el modal original y vuelve desde la carta con un bot
       assert.equal(await page.locator('#dw-catalog-dialog').evaluate(dialog=>dialog.open),false);
       assert.match(await page.locator('#tableConsumptionPreview').innerText(),/36.000/);
       await page.evaluate(()=>DonPierosWaiter.startTableOrder('table-a'));
-      const back=page.locator('#dw-manager-catalog>.qo-view-consumption');
+      const back=page.locator('#dw-manager-catalog .qo-header-actions>.qo-view-consumption');
       assert.equal(await back.innerText(),'Ver consumo de la mesa');
       assert.equal(await back.evaluate(node=>getComputedStyle(node).backgroundColor),'rgb(23, 103, 213)');
       await back.click();
@@ -244,6 +244,70 @@ test('la carta rápida hereda URL, ruta e imagen de referencia; conserva los nod
     await page.waitForFunction(id=>document.querySelector(`[data-dw-product="${id}"] img`).src.endsWith('/pizza-carnes.webp?photo-revision=2'),own.id);
     assert.equal(await page.evaluate(id=>originalPhoto===document.querySelector(`[data-dw-product="${id}"] img`),own.id),false);
     assert.equal(await page.evaluate(()=>preloadImageCalls),await page.evaluate(()=>initialPreloads+1));
+    assert.deepEqual(f.errors,[]);
+  }finally{await f.close();}
+});
+test('encabezado compacto: consumo junto a la X, desplazamiento solo en productos y resumen alineado',async()=>{
+  for(const width of [1440,768,390,360]){
+    const f=await fixture(width),{page}=f;
+    try{
+      await page.evaluate(()=>saleTest.openConsumptionDialog('',{pendingTableId:'table-a'}));
+      const geometry=await page.evaluate(()=>{
+        const rect=selector=>document.querySelector(selector).getBoundingClientRect().toJSON();
+        return {header:rect('#dw-manager-catalog .dw-dialog-head'),back:rect('.qo-header-actions [data-dw-account]'),close:rect('.qo-header-actions [data-dw-close]'),search:rect('#dw-manager-catalog .dw-search'),cart:rect('#qo-manager-cart'),dialog:rect('#dw-catalog-dialog')};
+      });
+      assert.ok(Math.abs(geometry.back.top+geometry.back.height/2-geometry.close.top-geometry.close.height/2)<1,'Los botones comparten la fila.');
+      assert.ok(geometry.back.right<=geometry.close.left,'Consumo queda a la izquierda de la X.');
+      assert.ok(geometry.search.top-geometry.header.bottom<=15,'El buscador sigue al encabezado sin una fila vacía.');
+      if(width>760)assert.ok(Math.abs(geometry.cart.top-geometry.search.top)<1,'Resumen y catálogo comienzan a la misma altura.');
+      const card=await page.locator('#dw-manager-products .dw-product').first().evaluate(node=>({height:node.getBoundingClientRect().height,photo:node.querySelector('.qo-photo').getBoundingClientRect().height}));
+      assert.ok(card.height>=174,'Las tarjetas mantienen su altura y su contenido.');assert.ok(card.photo>=90,'La foto no se comprime al crear el área de desplazamiento.');
+      await page.locator('#dw-manager-search').fill('a');
+      await page.evaluate(()=>{const grid=document.querySelector('#dw-manager-products');grid.style.scrollBehavior='auto';grid.scrollTop=240;});
+      const scrolled=await page.evaluate(()=>({top:document.querySelector('#dw-manager-catalog .dw-search').getBoundingClientRect().top,container:document.querySelector('#dw-manager-catalog').scrollTop,dialog:document.querySelector('#dw-catalog-dialog').scrollTop,grid:document.querySelector('#dw-manager-products').scrollTop,overflow:document.querySelector('#dw-catalog-dialog').scrollWidth>document.querySelector('#dw-catalog-dialog').clientWidth+1}));
+      assert.equal(scrolled.top,geometry.search.top);assert.equal(scrolled.container,0);assert.equal(scrolled.dialog,0);assert.ok(scrolled.grid>0);assert.equal(scrolled.overflow,false);
+      await page.locator('#dw-catalog-dialog').screenshot({path:path.join(root,`artifacts/v103-header-${width}.png`)});
+      assert.deepEqual(f.errors,[]);
+    }finally{await f.close();}
+  }
+});
+test('salir con X, Escape o fondo deja el sistema sin modales debajo y conserva la selección',async()=>{
+  for(const occupied of [false,true])for(const exit of ['close','escape','backdrop']){
+    const f=await fixture(),{page,catalog}=f;
+    try{
+      await page.evaluate(occupied=>{
+        if(occupied)saleTest.state.sessions.push({id:'existing-exit',table_id:'table-a',status:'open',session_items:[{id:'registered',item_name:'Consumo anterior',quantity:1,unit_price:12000,status:'served'}]});
+        saleTest.openConsumptionDialog(occupied?'existing-exit':'',{pendingTableId:occupied?'':'table-a'});
+        if(occupied)void DonPierosWaiter.startTableOrder('table-a');
+      },occupied);
+      assert.equal(await page.locator('dialog[open]').count(),1,'Abrir la carta no deja el modal de consumo debajo.');
+      await page.locator('[data-dw-manager-category="Porciones"]').click();
+      const portion=catalog.products.find(product=>product.name==='Porción hawaiana');
+      await page.locator(`[data-dw-product="${portion.id}"]`).click();
+      if(exit==='close')await page.locator('.qo-header-actions [data-dw-close]').click();
+      else if(exit==='escape')await page.keyboard.press('Escape');
+      else await page.mouse.click(2,2);
+      await page.waitForFunction(()=>!document.querySelector('dialog[open]'));
+      await page.evaluate(occupied=>{if(occupied)void DonPierosWaiter.startTableOrder('table-a');else saleTest.openConsumptionDialog('',{pendingTableId:'table-a'});},occupied);
+      assert.equal(await page.locator('#dw-catalog-dialog').evaluate(dialog=>dialog.open),true,'Reabrir restaura directamente la carta.');
+      assert.equal(await page.locator('#qo-manager-cart .qo-cart-line').count(),1,'La selección se conserva sin duplicarse.');
+      assert.deepEqual(f.errors,[]);
+    }finally{await f.close();}
+  }
+});
+test('mesa vacía: el catálogo abre en el mismo clic aunque la actualización de red siga pendiente',async t=>{
+  const f=await fixture(),{page}=f;
+  try{
+    await page.evaluate(()=>new Promise(requestAnimationFrame));
+    const result=await page.evaluate(()=>{
+      DonPierosPerformance.loadCatalog=()=>new Promise(()=>{});
+      const button=document.createElement('button');button.textContent='Mesa de prueba';
+      button.onclick=()=>saleTest.openScannedTable('table-a');document.body.append(button);
+      const start=performance.now();button.click();
+      return {elapsed:performance.now()-start,open:document.querySelector('#dw-catalog-dialog').open,products:document.querySelectorAll('#dw-manager-products [data-dw-product]').length,parent:document.querySelector('#consumptionDialog').open};
+    });
+    assert.equal(result.open,true);assert.ok(result.products>0);assert.equal(result.parent,false);assert.ok(result.elapsed<100,`Apertura local: ${result.elapsed.toFixed(1)} ms`);
+    t.diagnostic(`Apertura de carta desde clic: ${result.elapsed.toFixed(1)} ms; no espera la actualización del catálogo.`);
     assert.deepEqual(f.errors,[]);
   }finally{await f.close();}
 });
