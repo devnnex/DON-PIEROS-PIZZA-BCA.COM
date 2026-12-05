@@ -37,6 +37,7 @@
   let webPick=null;
   let checkoutIndividual=false;
   const catalogMarkup=new WeakMap();
+  const quickFeedback=new WeakMap();
   const updateCatalogMarkup=(box,html)=>{if(!box||catalogMarkup.get(box)===html)return;box.innerHTML=html;catalogMarkup.set(box,html);};
   const individualSession=()=>operations().sessions.find(row=>row.id===individualPick?.sessionId&&row.status==='open');
   const selectedLines=()=>individualPick?liveItems(individualSession()).map(item=>({id:item.id,product_id:item.web_product_id||item.menu_item_id,name:item.item_name,quantity:Number(item.quantity),unit_price:Number(item.unit_price),notes:(item.notes||'').split('\n').filter(note=>!window.DonPierosOrderLabels.compact(item.waiter_options?.labels||[]).includes(note)).join('\n'),options:item.waiter_options||{}})):draft?.items||[];
@@ -334,7 +335,7 @@
     if(webPick){void saveWebProduct(line);return;}
     if(individualPick){
       try{
-        const sessionId=individualPick.sessionId;api().addIndividualProduct(sessionId,line);renderQuickSelection();
+        const sessionId=individualPick.sessionId;api().addIndividualProduct(sessionId,line);renderQuickSelection();markQuickAddition(line.id);
         $('#dw-product-dialog').close();api().notify('Producto agregado al pedido.');
       }
       catch(error){$('#dw-product-error').textContent=errorText(error);}
@@ -343,7 +344,7 @@
     if(draft.legacy){void saveLegacyLine(line);return;}
     if(editingLine)draft.items=draft.items.map(item=>item.id===editingLine?line:item);else draft.items.push(line);
     if(directLineEdit){directLineEdit=false;persist();$('#dw-product-dialog').close();renderReview();void sendOrder({finishQuietly:true});return;}
-    persist();$('#dw-product-dialog').close();renderSelection();if($('#dw-review-dialog').open)renderReview();
+    persist();$('#dw-product-dialog').close();renderSelection();markQuickAddition(line.id);if($('#dw-review-dialog').open)renderReview();
     if(replacingLine){replacingLine='';$('#dw-replace-banner')?.remove();$('#dw-catalog-dialog').close();review();}
     api().notify(editingLine?'Producto actualizado.':'Producto agregado al pedido.');
   }
@@ -721,6 +722,32 @@
     const notes=window.DonPierosPackaging.read(line.notes).notes;
     return [...new Set([...labels,...notes.split('\n')].filter(Boolean))].join(' · ');
   }
+  function showQuickAddition(box){
+    const feedback=quickFeedback.get(box),list=box.querySelector('.qo-cart-lines');
+    if(!feedback?.pending||!list||!box.getClientRects().length)return;
+    const row=[...list.querySelectorAll('[data-qo-line-id]')].find(row=>row.dataset.qoLineId===feedback.id);if(!row)return;
+    const bounds=list.getBoundingClientRect(),target=row.getBoundingClientRect();
+    // Desplazar solo el pedido; conservar el catálogo y el modal en su posición.
+    list.scrollTop+=target.top-bounds.top-Math.max(0,(list.clientHeight-target.height)/2);
+    feedback.pending=false;feedback.row=row;feedback.until=Date.now()+1200;
+    row.classList.add('qo-line-added');
+    if(!window.matchMedia('(prefers-reduced-motion: reduce)').matches&&typeof row.animate==='function'){
+      feedback.animation=row.animate([{backgroundColor:'#cff0da',offset:0},{backgroundColor:'#f6fcf8',offset:.3},{backgroundColor:'#cff0da',offset:.55},{backgroundColor:'#eaf8ef',offset:1}],{duration:1100,easing:'ease-out'});
+    }
+    feedback.timer=setTimeout(()=>{if(quickFeedback.get(box)!==feedback)return;feedback.row?.classList.remove('qo-line-added');quickFeedback.delete(box);},1200);
+  }
+  function queueQuickAddition(box){
+    const feedback=quickFeedback.get(box);if(!feedback?.pending)return;
+    if(feedback.frame)cancelAnimationFrame(feedback.frame);
+    feedback.frame=requestAnimationFrame(()=>{feedback.frame=0;if(quickFeedback.get(box)===feedback)showQuickAddition(box);});
+  }
+  function markQuickAddition(id){
+    for(const box of document.querySelectorAll('#qo-manager-cart,#qo-waiter-cart')){
+      if(![...box.querySelectorAll('[data-qo-line-id]')].some(row=>row.dataset.qoLineId===id))continue;
+      const previous=quickFeedback.get(box);if(previous){clearTimeout(previous.timer);if(previous.frame)cancelAnimationFrame(previous.frame);previous.animation?.cancel();previous.row?.classList.remove('qo-line-added');}
+      quickFeedback.set(box,{id,pending:true});queueQuickAddition(box);
+    }
+  }
   function renderQuickSelection(){
     for(const box of document.querySelectorAll('#qo-manager-cart,#qo-waiter-cart')){
       if(webPick){box.hidden=true;continue;}box.hidden=false;
@@ -729,9 +756,17 @@
       const title=individualPick||draft?.individual?'Venta individual':tableLabel(operations().tables.find(table=>table.id===selectedTable));
       const signature=JSON.stringify([rows,recorded,title,locked,session?.id,!!individualPick,!!draft?.individual,draft?.version,waiter()]);
       if(box.dataset.selectionSignature===signature)continue;box.dataset.selectionSignature=signature;
-      box.innerHTML=`<header class="qo-cart-head"><div><small>${esc(title)}</small><h3>${individualPick?'Pedido actual':'Nueva selección'} <span>${count}</span></h3></div><button type="button" class="dw-close qo-cart-close" data-qo-toggle aria-label="Cerrar detalle del pedido">×</button></header><p class="qo-stage">1. Productos <span>→</span> 2. ${individualPick||draft?.individual?'Datos y envío':'Confirmar selección'}</p><div class="qo-cart-lines">${rows.map(line=>`<article class="qo-cart-line"><div class="qo-line-name"><strong>${esc(line.name)}</strong>${quickLineNotes(line)?`<small>${esc(quickLineNotes(line))}</small>`:''}${!line.options?.fulfillment?'<small class="qo-pending">Entrega pendiente de elegir</small>':''}</div><strong class="qo-line-total">${money(line.quantity*line.unit_price)}</strong><div class="qo-line-controls"><button type="button" data-qo-step="-1" data-qo-line="${esc(line.id)}" aria-label="Disminuir ${esc(line.name)}" ${locked||line.quantity<=1?'disabled':''}>−</button><output>${line.quantity}</output><button type="button" data-qo-step="1" data-qo-line="${esc(line.id)}" aria-label="Aumentar ${esc(line.name)}" ${locked||line.quantity>=99?'disabled':''}>+</button><button type="button" data-qo-edit="${esc(line.id)}" ${locked?'disabled':''}>Editar</button><button type="button" data-qo-remove="${esc(line.id)}" aria-label="Quitar ${esc(line.name)}" ${locked||individualPick&&!api().canRemoveIndividualProduct?.()?'disabled':''}>Quitar</button></div></article>`).join('')||'<p class="qo-empty">Selecciona productos de la carta para armar el pedido.</p>'}</div>${recorded.length?`<details class="qo-recorded"><summary>Consumo registrado · ${money(total(recorded))}</summary>${recorded.map(item=>`<p><span>${item.quantity} × ${esc(item.item_name)}</span><b>${money(item.quantity*item.unit_price)}</b></p>`).join('')}<small>Este consumo ya pertenece a la cuenta.</small></details>`:''}<div class="qo-cart-bottom"><div class="qo-total"><span>${individualPick?'Total del pedido':'Total de la selección'}</span><strong>${money(sum)}</strong></div>${individualPick||draft?.individual?'<small>La caja se calcula al elegir la entrega.</small>':''}<button type="button" class="dw-primary" ${individualPick?'data-qo-checkout':'data-qo-review'} ${locked||!rows.length&&!draft?.version?'disabled':''}>${individualPick?'Continuar · datos del cliente':'Confirmar selección'}</button>${individualPick?`<button type="button" class="dw-button qo-secondary" data-qo-charge ${locked||!rows.length?'disabled':''}>Ir al cobro</button>`:!draft?.individual&&session?`<div class="qo-account-actions"><button type="button" class="dw-button qo-view-consumption" data-dw-account>Ver consumo de la mesa</button>${!waiter()?'<button type="button" class="dw-button" data-qo-print>Imprimir comanda completa</button>':''}</div>`:''}</div>`;
+      const scrollTop=box.querySelector('.qo-cart-lines')?.scrollTop||0;
+      box.innerHTML=`<header class="qo-cart-head"><div><small>${esc(title)}</small><h3>${individualPick?'Pedido actual':'Nueva selección'} <span>${count}</span></h3></div><button type="button" class="dw-close qo-cart-close" data-qo-toggle aria-label="Cerrar detalle del pedido">×</button></header><p class="qo-stage">1. Productos <span>→</span> 2. ${individualPick||draft?.individual?'Datos y envío':'Confirmar selección'}</p><div class="qo-cart-lines">${rows.map(line=>`<article class="qo-cart-line" data-qo-line-id="${esc(line.id)}"><div class="qo-line-name"><strong>${esc(line.name)}</strong>${quickLineNotes(line)?`<small>${esc(quickLineNotes(line))}</small>`:''}${!line.options?.fulfillment?'<small class="qo-pending">Entrega pendiente de elegir</small>':''}</div><strong class="qo-line-total">${money(line.quantity*line.unit_price)}</strong><div class="qo-line-controls"><button type="button" data-qo-step="-1" data-qo-line="${esc(line.id)}" aria-label="Disminuir ${esc(line.name)}" ${locked||line.quantity<=1?'disabled':''}>−</button><output>${line.quantity}</output><button type="button" data-qo-step="1" data-qo-line="${esc(line.id)}" aria-label="Aumentar ${esc(line.name)}" ${locked||line.quantity>=99?'disabled':''}>+</button><button type="button" data-qo-edit="${esc(line.id)}" ${locked?'disabled':''}>Editar</button><button type="button" data-qo-remove="${esc(line.id)}" aria-label="Quitar ${esc(line.name)}" ${locked||individualPick&&!api().canRemoveIndividualProduct?.()?'disabled':''}>Quitar</button></div></article>`).join('')||'<p class="qo-empty">Selecciona productos de la carta para armar el pedido.</p>'}</div>${recorded.length?`<details class="qo-recorded"><summary>Consumo registrado · ${money(total(recorded))}</summary>${recorded.map(item=>`<p><span>${item.quantity} × ${esc(item.item_name)}</span><b>${money(item.quantity*item.unit_price)}</b></p>`).join('')}<small>Este consumo ya pertenece a la cuenta.</small></details>`:''}<div class="qo-cart-bottom"><div class="qo-total"><span>${individualPick?'Total del pedido':'Total de la selección'}</span><strong>${money(sum)}</strong></div>${individualPick||draft?.individual?'<small>La caja se calcula al elegir la entrega.</small>':''}<button type="button" class="dw-primary" ${individualPick?'data-qo-checkout':'data-qo-review'} ${locked||!rows.length&&!draft?.version?'disabled':''}>${individualPick?'Continuar · datos del cliente':'Confirmar selección'}</button>${individualPick?`<button type="button" class="dw-button qo-secondary" data-qo-charge ${locked||!rows.length?'disabled':''}>Ir al cobro</button>`:!draft?.individual&&session?`<div class="qo-account-actions"><button type="button" class="dw-button qo-view-consumption" data-dw-account>Ver consumo de la mesa</button>${!waiter()?'<button type="button" class="dw-button" data-qo-print>Imprimir comanda completa</button>':''}</div>`:''}</div>`;
       const bar=box.parentElement.querySelector('.qo-mobile-bar');
       if(bar)bar.innerHTML=`<button type="button" data-qo-toggle><b>${count} productos · ${money(sum)}</b><small>Ver pedido</small></button><button type="button" ${individualPick?'data-qo-checkout':'data-qo-review'} ${locked||!rows.length&&!draft?.version?'disabled':''}>${individualPick?'Continuar':'Confirmar'}</button>`;
+      box.querySelector('.qo-cart-lines').scrollTop=scrollTop;
+      const feedback=quickFeedback.get(box);
+      if(feedback?.pending)queueQuickAddition(box);
+      else if(feedback?.until>Date.now()){
+        const row=[...box.querySelectorAll('[data-qo-line-id]')].find(row=>row.dataset.qoLineId===feedback.id);
+        if(row){feedback.row=row;row.classList.add('qo-line-added');}
+      }
     }
   }
   function addQuickProduct(id){
@@ -745,7 +780,7 @@
     try{
       if(individualPick)api().addIndividualProduct(individualPick.sessionId,line);
       else if(draft){if(same)draft.items=draft.items.map(row=>row.id===same.id?line:row);else draft.items.push(line);persist();}
-      renderSelection();
+      renderSelection();markQuickAddition(line.id);
     }catch(error){api().notify(errorText(error),'error');}
   }
   function changeQuickLine(id,step=0,remove=false){
@@ -753,7 +788,7 @@
     try{
       if(individualPick){if(remove)api().removeIndividualProduct(individualPick.sessionId,id);else api().addIndividualProduct(individualPick.sessionId,{...line,quantity:Math.min(99,Math.max(1,line.quantity+step))});}
       else if(draft){if(remove)draft.items=draft.items.filter(row=>row.id!==id);else line.quantity=Math.min(99,Math.max(1,line.quantity+step));persist();}
-      renderSelection();
+      renderSelection();if(!remove&&step>0)markQuickAddition(line.id);
     }catch(error){api().notify(errorText(error),'error');}
   }
   function checkoutFields(data){return `<form id="qo-customer-form"><header class="dw-dialog-head"><div><span class="eyebrow">Venta individual · paso 2 de 2</span><h2 id="dw-review-title">Datos y envío</h2></div><button type="button" class="dw-close" data-dw-close aria-label="Volver a los productos">×</button></header><p class="qo-checkout-summary">${selectedLines().reduce((sum,line)=>sum+line.quantity,0)} productos · <strong>${money(total(selectedLines()))}</strong></p><div class="qo-checkout-fields"><label>Nombre del cliente<input name="customer" required minlength="2" maxlength="80" value="${esc(data.customerName||'')}" autocomplete="name"></label><label>Teléfono del cliente<input name="phone" required type="tel" inputmode="tel" pattern="(?: *[0-9]){10} *" maxlength="25" value="${esc(data.phone||'')}" autocomplete="tel"><small>Obligatorio · 10 dígitos</small></label><label>Entrega<select name="fulfillment" required><option value="">Selecciona la entrega</option><option value="dinein" ${data.fulfillment==='dinein'?'selected':''}>Para comer en el local</option><option value="pickup" ${data.fulfillment==='pickup'?'selected':''}>Para llevar</option><option value="delivery" ${data.fulfillment==='delivery'?'selected':''}>Domicilio</option></select></label><label class="qo-checkout-address" ${data.fulfillment==='delivery'?'':'hidden'}>Dirección de domicilio<textarea name="address" maxlength="300" rows="2" ${data.fulfillment==='delivery'?'required':''}>${esc(data.address||'')}</textarea></label><label>Tiempo estimado<input name="time" maxlength="80" placeholder="Ej.: 25 minutos" value="${esc(data.time||'')}"></label><label>Observaciones de la comanda<textarea name="notes" maxlength="500" rows="2">${esc(data.notes||'')}</textarea></label></div><p id="qo-checkout-error" class="dw-error" role="alert"></p><p id="qo-final-total" class="qo-checkout-summary"></p><button type="submit" class="dw-primary">${checkoutIndividual==='charge'?'Continuar al cobro':'Enviar e imprimir comanda'}</button><button type="button" class="dw-button qo-secondary" data-dw-close>Seguir agregando productos</button></form>`;}
@@ -874,7 +909,7 @@
     if(target.hasAttribute('data-qo-step'))changeQuickLine(target.dataset.qoLine,Number(target.dataset.qoStep));
     if(target.dataset.qoRemove)changeQuickLine(target.dataset.qoRemove,0,true);
     if(target.dataset.qoEdit){const line=selectedLines().find(row=>row.id===target.dataset.qoEdit);if(line)showProduct(line.options?.custom?'custom':line.product_id,line.id);}
-    if(target.hasAttribute('data-qo-toggle')){const workspace=target.closest('.qo-workspace')||root.querySelector('.qo-workspace');workspace?.querySelector('.qo-cart')?.classList.toggle('is-open');}
+    if(target.hasAttribute('data-qo-toggle')){const workspace=target.closest('.qo-workspace')||root.querySelector('.qo-workspace');const box=workspace?.querySelector('.qo-cart');box?.classList.toggle('is-open');if(box?.classList.contains('is-open'))queueQuickAddition(box);}
     if(target.hasAttribute('data-qo-checkout'))openIndividualCheckout();
     if(target.hasAttribute('data-qo-charge'))openIndividualCheckout(true);
     if(target.hasAttribute('data-qo-print'))void printCompleteTable(selectedTable);

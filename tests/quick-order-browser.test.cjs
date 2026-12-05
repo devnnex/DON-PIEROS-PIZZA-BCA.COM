@@ -311,3 +311,73 @@ test('mesa vacía: el catálogo abre en el mismo clic aunque la actualización d
     assert.deepEqual(f.errors,[]);
   }finally{await f.close();}
 });
+test('pedido: último agregado visible y en verde desde cualquier scroll en mesa, venta individual y mesero',async()=>{
+  for(const flow of ['table','individual','waiter']){
+    const f=await fixture(1440,flow==='waiter'?'waiter':'boss'),{page,catalog}=f;
+    try{
+      if(flow==='individual')await page.evaluate(()=>saleTest.createWalkInSale());
+      else if(flow==='waiter')await page.locator('[data-dw-table="table-a"]').click();
+      else await page.evaluate(()=>saleTest.openConsumptionDialog('',{pendingTableId:'table-a'}));
+      const waiter=flow==='waiter',cart=waiter?'#qo-waiter-cart':'#qo-manager-cart',grid=waiter?'#dw-products':'#dw-manager-products';
+      await page.locator(waiter?'[data-dw-category="Porciones"]':'[data-dw-manager-category="Porciones"]').click();
+      const portions=catalog.products.filter(product=>product.available&&product.category==='Porciones');assert.ok(portions.length>=9);
+      for(const product of portions.slice(0,8))await page.locator(`[data-dw-product="${product.id}"]`).click();
+      await page.locator(cart+' .qo-cart-lines').evaluate(node=>{node.scrollTop=0;});
+      const next=page.locator(`[data-dw-product="${portions[8].id}"]`);await next.scrollIntoViewIfNeeded();
+      const before=await page.evaluate(grid=>({catalog:document.querySelector(grid).scrollTop,page:scrollY}),grid);
+      await next.click();
+      const last=page.locator(cart+' .qo-cart-line').last();await last.locator('.qo-line-name strong').waitFor();
+      await page.waitForFunction(cart=>document.querySelector(cart+' .qo-cart-line:last-child')?.classList.contains('qo-line-added'),cart);
+      const visible=await last.evaluate(node=>{const list=node.parentElement,row=node.getBoundingClientRect(),bounds=list.getBoundingClientRect();return {inside:row.top>=bounds.top-1&&row.bottom<=bounds.bottom+1,scroll:list.scrollTop,animated:node.getAnimations().length>0};});
+      assert.equal(visible.inside,true);assert.ok(visible.scroll>0);assert.equal(visible.animated,true);
+      const after=await page.evaluate(grid=>({catalog:document.querySelector(grid).scrollTop,page:scrollY}),grid);assert.deepEqual(after,before,'El desplazamiento afecta únicamente la lista del pedido.');
+      const colors=await last.evaluate(node=>[...node.querySelectorAll('button')].map(button=>getComputedStyle(button).backgroundColor));
+      assert.deepEqual(colors,['rgb(245, 243, 237)','rgb(221, 243, 229)','rgb(231, 240, 255)','rgb(252, 232, 230)']);
+      // Agregar de nuevo un producto anterior debe revelar esa misma línea.
+      await page.locator(cart+' .qo-cart-lines').evaluate(node=>{node.scrollTop=node.scrollHeight;});
+      await page.locator(`[data-dw-product="${portions[0].id}"]`).click();
+      await page.waitForFunction(cart=>document.querySelector(cart+' .qo-cart-line:first-child')?.classList.contains('qo-line-added'),cart);
+      const first=page.locator(cart+' .qo-cart-line').first();assert.equal(await first.locator('output').innerText(),'2');
+      assert.equal(await page.locator(cart+' .qo-cart-line').count(),9,'La confirmación visual no duplica el producto.');
+      assert.equal(await first.evaluate(node=>node.getBoundingClientRect().top>=node.parentElement.getBoundingClientRect().top-1),true);
+      assert.equal(await first.locator('[data-qo-step="-1"]').evaluate(node=>getComputedStyle(node).backgroundColor),'rgb(255, 240, 212)');
+      await first.locator('[data-qo-step="1"]').click();assert.equal(await first.locator('output').innerText(),'3');
+      await page.waitForFunction(cart=>document.querySelector(cart+' .qo-cart-line:first-child')?.classList.contains('qo-line-added'),cart);
+      if(flow==='table'){
+        // También se confirma visualmente un producto con configuración obligatoria.
+        await page.locator('[data-dw-manager-category="Pizzas especiales"]').click();
+        const pizza=catalog.products.find(product=>product.name==='Pizza La Pamplonita'),size=catalog.toppings.find(option=>option.available&&option.kind===pizza.modifiers[0].source);
+        await page.locator(`[data-dw-product="${pizza.id}"]`).click();await page.locator(`#dw-product-body input[value="${size.id}"]`).check();
+        await page.locator('#dw-add-product').click();
+        await page.waitForFunction(()=>document.querySelector('#qo-manager-cart .qo-cart-line:last-child')?.classList.contains('qo-line-added'));
+        assert.match(await page.locator(cart+' .qo-cart-line').last().innerText(),/Pamplonita/);
+        assert.equal(await page.locator(cart+' .qo-cart-line').last().evaluate(node=>node.getBoundingClientRect().bottom<=node.parentElement.getBoundingClientRect().bottom+1),true);
+        await page.locator(cart).screenshot({path:path.join(root,'artifacts/v104-pedido-colores.png')});
+      }
+      assert.deepEqual(f.errors,[]);
+    }finally{await f.close();}
+  }
+});
+test('móvil: revela el último agregado al abrir el detalle y respeta movimiento reducido',async()=>{
+  const f=await fixture(390),{page,catalog}=f;
+  try{
+    await page.emulateMedia({reducedMotion:'reduce'});
+    await page.evaluate(()=>saleTest.createWalkInSale());await page.locator('[data-dw-manager-category="Porciones"]').click();
+    const portions=catalog.products.filter(product=>product.available&&product.category==='Porciones');
+    for(const product of portions.slice(0,8))await page.locator(`[data-dw-product="${product.id}"]`).click();
+    await page.locator('.qo-mobile-bar [data-qo-toggle]').click();
+    await page.waitForFunction(()=>document.querySelector('#qo-manager-cart .qo-cart-line:last-child')?.classList.contains('qo-line-added'));
+    const last=page.locator('#qo-manager-cart .qo-cart-line').last();
+    assert.equal(await last.evaluate(node=>{const row=node.getBoundingClientRect(),list=node.parentElement.getBoundingClientRect();return row.top>=list.top-1&&row.bottom<=list.bottom+1;}),true);
+    assert.equal(await last.evaluate(node=>node.getAnimations().length),0,'Movimiento reducido mantiene la confirmación estática.');
+    assert.equal(await last.evaluate(node=>getComputedStyle(node).backgroundColor),'rgb(234, 248, 239)');
+    await page.locator('#qo-manager-cart .qo-cart-lines').evaluate(node=>{node.scrollTop=0;});
+    await page.locator('.qo-cart-close').click();
+    await page.locator(`[data-dw-product="${portions[8].id}"]`).click();
+    await page.locator('.qo-mobile-bar [data-qo-toggle]').click();
+    await page.waitForFunction(()=>document.querySelector('#qo-manager-cart .qo-cart-line:last-child')?.classList.contains('qo-line-added'));
+    assert.equal(await page.locator('#qo-manager-cart .qo-cart-line').last().evaluate(node=>node.getBoundingClientRect().bottom<=node.parentElement.getBoundingClientRect().bottom+1),true);
+    await page.waitForFunction(()=>!document.querySelector('#qo-manager-cart .qo-line-added'));
+    assert.deepEqual(f.errors,[]);
+  }finally{await f.close();}
+});

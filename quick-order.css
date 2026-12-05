@@ -53,15 +53,20 @@
 .qo-stage{display:flex;justify-content:space-between;font-size:10px;color:#8c7856;margin:0;padding:0 17px 13px;border-bottom:1px solid var(--qo-border)}
 .qo-cart-lines{overflow-y:auto;overscroll-behavior:contain;flex:1;min-height:100px;padding:0 17px;scrollbar-width:thin}
 .qo-cart-line{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:9px;padding:15px 0;border-bottom:1px solid #f0e9dd;font-size:12px;align-items:start}
+.qo-cart-line.qo-line-added{background:#eaf8ef;box-shadow:inset 3px 0 #258254;border-radius:8px}
 .qo-line-name{display:grid;gap:6px;min-width:0;overflow-wrap:anywhere}
 .qo-line-name strong{font-size:13px;line-height:1.4}
 .qo-line-name small{color:var(--qo-muted);font-size:11px;line-height:1.5;font-weight:500}
 .qo-line-total{white-space:nowrap;font-size:12px;font-variant-numeric:tabular-nums;padding-top:2px}
 .qo-line-controls{grid-column:1/-1;display:flex;align-items:center;gap:5px}
-.qo-line-controls button{border:1px solid var(--qo-border);border-radius:8px;background:#fffdf8;color:#705735;min-width:36px;min-height:36px;padding:5px 9px;font:inherit;font-size:12px;cursor:pointer}
+.qo-line-controls button{border:1px solid var(--qo-border);border-radius:8px;background:#fffdf8;color:#705735;min-width:36px;min-height:36px;padding:5px 9px;font:inherit;font-size:12px;font-weight:700;cursor:pointer}
+.qo-line-controls button[data-qo-step="1"]{background:#ddf3e5;border-color:#a4d5b6;color:#17633b}
+.qo-line-controls button[data-qo-step="-1"]{background:#fff0d4;border-color:#e5c38b;color:#825b14}
+.qo-line-controls button[data-qo-edit]{background:#e7f0ff;border-color:#b9cdf0;color:#1753a1}
 .qo-line-controls button:nth-last-child(2){margin-left:auto}
-.qo-line-controls button:last-child{color:#a53832;border-color:transparent;background:transparent}
-.qo-line-controls button:disabled{opacity:.35;cursor:default}
+.qo-line-controls button[data-qo-remove]{background:#fce8e6;border-color:#e8b7b1;color:#a62d28}
+.qo-line-controls button:not(:disabled):hover{filter:brightness(.96)}
+.qo-line-controls button:disabled{opacity:1;cursor:default;background:#f5f3ed;border-color:#e5e0d6;color:#aaa193}
 .qo-line-controls output{min-width:24px;text-align:center;font-weight:700;font-variant-numeric:tabular-nums}
 .qo-empty{padding:22px 0;color:var(--qo-muted);font-size:13px;line-height:1.7;text-align:center}
 .qo-cart-bottom{padding:16px;border-top:1px solid var(--qo-border);display:grid;gap:12px;background:#fffdf9;flex:none}
