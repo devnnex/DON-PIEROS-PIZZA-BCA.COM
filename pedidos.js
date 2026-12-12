@@ -27,7 +27,7 @@
     category:'Todo el menú', query:'', active:null, selections:{}, quantity:1, editingKey:null,
     cart:[], cartStep:'cart', fulfillment:'', payment:'', selectedNeighborhood:null,
     customer:{name:'',phone:'',address:'',neighborhood:'',notes:''}, orderTotal:0, realtime:null, orderSignal:null,
-    sendingTimer:null,
+    sendingTimer:null, checkoutError:'',
     receipt:null, receiptBusy:false, receiptRevision:0, lastWhatsappUrl:'',
     availabilitySignature:''
   };
@@ -268,7 +268,7 @@
         if (item.unitPrice !== price) { pricesChanged = true; item.unitPrice = price; }
         item.productSnapshot = live;
       });
-      if(pricesChanged){saveCart();toast('Precios actualizados','Revisa el total de tu pedido antes de confirmar.');}
+      if(pricesChanged)saveCart();
       if (state.customer.neighborhood) setNeighborhood(state.customer.neighborhood);
       products = window.DonPierosMenuOrder?.products(products) || products;
       categories = ['Todo el menú', ...(window.DonPierosMenuOrder?.categories(products) || [...new Set(products.map(product => product.category))])];
@@ -483,8 +483,8 @@
     $('#cart-overlay .cart-sheet').classList.toggle('checkout-view', state.cartStep === 'checkout');
     $('#cart-overlay .cart-sheet').classList.toggle('celebration-view', state.cartStep === 'sending' || state.cartStep === 'success');
     if (state.cartStep !== 'sending') clearInterval(state.sendingTimer);
-    $('#cart-kicker').textContent = state.cartStep === 'cart' ? 'TU PEDIDO' : state.cartStep === 'checkout' ? 'FINALIZAR' : state.cartStep === 'sending' ? 'ENVIANDO' : 'ORDEN RECIBIDA';
-    $('#cart-title').textContent = state.cartStep === 'cart' ? 'Tu pedido' : state.cartStep === 'checkout' ? 'Datos del pedido' : state.cartStep === 'sending' ? 'Creando tu orden' : 'Pedido confirmado';
+    $('#cart-kicker').textContent = state.cartStep === 'cart' ? 'TU PEDIDO' : state.cartStep === 'checkout' ? 'FINALIZAR' : state.cartStep === 'sending' ? 'ENVIANDO' : state.cartStep === 'recovery' ? 'VERIFICAR' : 'ORDEN RECIBIDA';
+    $('#cart-title').textContent = state.cartStep === 'cart' ? 'Tu pedido' : state.cartStep === 'checkout' ? 'Datos del pedido' : state.cartStep === 'sending' ? 'Creando tu orden' : state.cartStep === 'recovery' ? 'Verificar pedido' : 'Pedido confirmado';
     $('#cart-back').textContent = state.cartStep === 'checkout' ? '←' : '×';
     if (state.cartStep === 'sending') {
       root.innerHTML = `<div class="sending-experience" role="status" aria-live="polite"><div class="sending-orbit" aria-hidden="true"><span></span><span></span><span></span><div class="sending-logo"><img src="./images/don-pieros-logo.png" alt="" decoding="async" loading="lazy"></div></div><small>ESTAMOS PREPARANDO TODO</small><h3>Tu orden va en camino</h3><p id="sending-message" class="message-in">Enviando tu pedido a Don Pieros Pizza…</p><div class="sending-progress" aria-hidden="true"><i></i></div><div class="sending-tip"><strong>Un momento delicioso</strong><span>No cierres esta ventana mientras confirmamos tu pedido.</span></div></div>`;
@@ -519,7 +519,7 @@
         const wrapper = document.createElement('div'); wrapper.id = 'checkout-location'; wrapper.innerHTML = delivery.markup(); $('.delivery-fields', root).after(wrapper);
       }
       const receipt = document.createElement('section'); receipt.id = 'checkout-receipt'; receipt.className = 'receipt-checkout-card'; receipt.innerHTML = receiptMarkup(); ($('.payment-info', root) || $('.payment-choice', root)).after(receipt);
-      action.innerHTML = `<button id="confirm-order" ${state.receiptBusy ? 'disabled' : ''}></button>`; updateDeliverySummary(); updateCheckoutValidation(); return;
+      action.innerHTML = `${state.checkoutError ? `<p class="checkout-order-error" role="alert">${escapeHtml(state.checkoutError)}</p>` : ''}<button id="confirm-order" ${state.receiptBusy ? 'disabled' : ''}></button>`; updateDeliverySummary(); updateCheckoutValidation(); return;
     }
     if (!state.cart.length) { root.innerHTML = '<div class="cart-empty"><i>♢</i><h3>Tu pedido está vacío</h3><p>Explora el menú y agrega algo delicioso.</p><button id="explore-menu">Explorar el menú</button></div>'; action.innerHTML = ''; return; }
     const issues = cartAvailabilityIssues();
@@ -527,7 +527,7 @@
     action.innerHTML = `<button id="go-checkout" ${issues.length ? 'disabled' : ''}>${issues.length ? 'Revisa lo agotado' : `Continuar · ${money(subtotal()+packagingFee())}`}</button>`;
   }
 
-  function openCart() { state.cartStep = readPendingOrder() ? 'recovery' : 'cart'; renderCart(); showOverlay('cart'); }
+  function openCart() { state.checkoutError = ''; state.cartStep = readPendingOrder() ? 'recovery' : 'cart'; renderCart(); showOverlay('cart'); }
   function showOverlay(name) { $(`#${name}-overlay`).hidden = false; document.body.classList.add('modal-open'); }
   function hideOverlay(name) { if(name==='cart')clearTimeout(state.redirectTimer); $(`#${name}-overlay`).hidden = true; if (!$$('.overlay:not([hidden])').length) document.body.classList.remove('modal-open'); }
   function setNeighborhood(value) {
@@ -622,6 +622,8 @@
   }
   async function sendOrder(order,fingerprint) {
     try{localStorage.setItem('don_pieros_pending_order_v1',JSON.stringify({order,cartFingerprint:fingerprint}));}catch(_){return toast('No pudimos conservar tu pedido','Libera espacio en el navegador e intenta nuevamente.');}
+    state.checkoutError = '';
+    clearTimeout(toast.timer); clearTimeout(toast.hideTimer); $('#toast').hidden = true;
     state.cartStep = 'sending';
     renderCart();
     const controller=typeof AbortController==='function'?new AbortController():null;let timer;
@@ -645,9 +647,15 @@
       clearTimeout(state.redirectTimer);
       state.redirectTimer=setTimeout(()=>{if(state.cartStep==='success'&&!$('#cart-overlay').hidden)openOrderWhatsApp(whatsappUrl);},4000);
     } catch (error) {
-      if(error.confirmedRejected){localStorage.removeItem('don_pieros_pending_order_v1');localStorage.removeItem('don_pieros_pending_order_id');state.cartStep='checkout';void loadStoreData(true);}
+      if(error.confirmedRejected){
+        localStorage.removeItem('don_pieros_pending_order_v1');localStorage.removeItem('don_pieros_pending_order_id');state.cartStep='checkout';
+        state.checkoutError=/^El precio de .+ cambió\./.test(error.message)
+          ? 'No pudimos enviar tu pedido. Intenta nuevamente o contáctanos por WhatsApp.'
+          : 'Tu pedido no se envió. '+(error.message||'Revisa los datos e intenta nuevamente.');
+        void loadStoreData(true);
+      }
       else state.cartStep='recovery';
-      renderCart();toast('Confirma el estado de tu pedido',error.name==='AbortError'?'La conexión tardó. Puedes verificar sin duplicar tu pedido.':error.message||'Intenta nuevamente.');
+      renderCart();
     }finally{clearTimeout(timer);}
   }
 
