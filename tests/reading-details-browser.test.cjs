@@ -5,7 +5,7 @@ const root=path.resolve(__dirname,'..');
 test('los desgloses de ventas y cuentas permanecen abiertos al actualizar; el usuario controla el cierre',async()=>{
  const browser=await chromium.launch({headless:true,executablePath:process.env.CHROME_PATH||'C:/Program Files/Google/Chrome/Application/chrome.exe'});
  try{for(const width of [1440,390]){
-  const page=await browser.newPage({viewport:{width,height:1000}}),errors=[];page.on('pageerror',e=>errors.push(e.message));
+  const page=await browser.newPage({viewport:{width,height:1000},bypassCSP:true}),errors=[];page.on('pageerror',e=>errors.push(e.message));
   await page.setContent(fs.readFileSync(path.join(root,'admin.html'),'utf8').replace(/<script\b[^>]*>[\s\S]*?<\/script>/g,''));
   await page.addStyleTag({path:path.join(root,'style.css')});
   for(const file of ['date-format.js','sales-shift.js','order-details.js','packaging.js'])await page.addScriptTag({path:path.join(root,file)});

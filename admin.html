@@ -2,7 +2,9 @@
 <html lang="es">
   <head>
     <meta charset="utf-8">
-    <meta name="app-version" content="20261212-v105">
+    <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' https://unpkg.com/lucide@1.91.0/dist/umd/lucide.min.js https://cdn.jsdelivr.net/npm/qrcodejs@1.0.0/qrcode.min.js; style-src 'self' 'unsafe-inline'; img-src 'self' https: data: blob:; connect-src 'self' https://script.google.com https://script.googleusercontent.com https://bxyvxbutjlvoconfsjub.supabase.co wss://bxyvxbutjlvoconfsjub.supabase.co http://127.0.0.1:8766; worker-src 'self' blob:; frame-src 'self' blob:; object-src 'none'; base-uri 'none'; form-action 'self'">
+    <meta name="referrer" content="strict-origin-when-cross-origin">
+    <meta name="app-version" content="20261212-v106">
     <script defer src="./pwa-updates.js?v=4"></script>
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <meta name="theme-color" content="#050505" id="pwaThemeColor">
@@ -17,10 +19,7 @@
     <link rel="manifest" href="manifest.webmanifest?v=admin-v1" id="appManifest" type="application/manifest+json">
     <link rel="icon" href="./images/admin-icon-192.png?v=admin-v1" id="appFavicon" type="image/png" sizes="192x192">
     <link rel="apple-touch-icon" href="./images/admin-icon-512.png?v=admin-v1" id="appleTouchIcon" sizes="512x512">
-    <script>
-      window.__APP_ASSET_VERSION__ = "donpieros-20261204-v104";
-      document.write(`<link rel="stylesheet" href="style.css?v=${window.__APP_ASSET_VERSION__}-mobile-menu-v4">`);
-    </script>
+    <link rel="stylesheet" href="style.css?v=donpieros-20261204-v104-mobile-menu-v4">
     <link rel="stylesheet" href="menu-cards.css?v=20261019-visual-details-v1">
     <script defer src="business-language.js?v=1"></script>
 <link rel="stylesheet" href="date-format.css?v=1">
@@ -984,13 +983,13 @@
       </form>
     </dialog>
 
-    <script defer src="https://unpkg.com/lucide@latest"></script>
-    <script defer src="https://cdn.jsdelivr.net/npm/qrcodejs@1.0.0/qrcode.min.js"></script>
+    <script defer src="https://unpkg.com/lucide@1.91.0/dist/umd/lucide.min.js" integrity="sha384-irLN+wg5WEOaCs8zOyygOwtmIgLKGCUXtpgUPl16i0Uvf4sqMZEAAXQKPC5fYlj6" crossorigin="anonymous"></script>
+    <script defer src="https://cdn.jsdelivr.net/npm/qrcodejs@1.0.0/qrcode.min.js" integrity="sha384-3zSEDfvllQohrq0PHL1fOXJuC/jSOO34H46t6UQfobFOmxE5BpjjaIJY5F2/bMnU" crossorigin="anonymous"></script>
     <script defer src="vendor/jspdf.umd.min.js"></script>
     <script defer src="individual-sales-sync.js?v=1"></script>
     <script defer src="sales-shift.js?v=donpieros-20261105-v65"></script>
     <script defer src="menu-cards.js?v=donpieros-20261120-v95"></script>
-    <script>document.write(`<script defer src="app.js?v=${window.__APP_ASSET_VERSION__}"><\/script>`);</script>
+    <script defer src="app.js?v=donpieros-20261204-v104"></script>
   <script defer src="pending-deletions.js?v=2"></script>
   <script defer src="reception-notices.js?v=9"></script>
   <script defer src="online-admin.js?v=20261204-v102"></script>

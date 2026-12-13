@@ -100,7 +100,7 @@ test('cliente móvil y escritorio: precio exacto, sabores sin precio, carrito, r
 test('administrador móvil y escritorio: grupos separados y formularios que distinguen precio de tamaño y sabor incluido',async()=>{
  const browser=await chromium.launch({headless:true,executablePath:process.env.CHROME_PATH||'C:/Program Files/Google/Chrome/Application/chrome.exe'});
  try{await serve(async base=>{for(const width of [1440,390]){
-  const catalog=harness({seedMenu:true}).call('dp_get_catalog'),ctx=await browser.newContext({viewport:{width,height:1000},serviceWorkers:'block'}),page=await ctx.newPage();
+  const catalog=harness({seedMenu:true}).call('dp_get_catalog'),ctx=await browser.newContext({viewport:{width,height:1000},serviceWorkers:'block',bypassCSP:true}),page=await ctx.newPage();
   await page.route('**/admin.html',route=>route.fulfill({contentType:'text/html;charset=utf-8',body:read('admin.html').replace(/<script\b[^>]*>[\s\S]*?<\/script>/g,'')}));
   await page.route('https://script.google.com/**',route=>route.fulfill({json:catalog}));
   await page.goto(base+'/admin.html',{waitUntil:'domcontentloaded'});await page.addStyleTag({path:path.join(root,'style.css')});

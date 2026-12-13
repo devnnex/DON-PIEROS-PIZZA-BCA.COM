@@ -7,7 +7,7 @@ test('las solicitudes permanecen en su panel, independientemente de filtros y no
  await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
  const browser=await chromium.launch({headless:true,executablePath:process.env.CHROME_PATH||'C:/Program Files/Google/Chrome/Application/chrome.exe'});
  try{for(const width of [1440,390]){
-  const page=await browser.newPage({viewport:{width,height:1000}}),errors=[];page.on('pageerror',e=>errors.push(e.message));
+  const page=await browser.newPage({viewport:{width,height:1000},bypassCSP:true}),errors=[];page.on('pageerror',e=>errors.push(e.message));
   await page.goto(`http://127.0.0.1:${server.address().port}/admin.html`);
   for(const file of ['style.css','reception-notices.css'])await page.addStyleTag({path:path.join(root,file)});
   await page.addScriptTag({path:path.join(root,'date-format.js')});

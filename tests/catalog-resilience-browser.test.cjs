@@ -85,7 +85,7 @@ test('conexión fallida conserva carta; Reintentar actualiza precio y disponibil
 test('Menú online muestra la copia al abrir; el diseño nuevo afecta solamente Tamaños y opciones',async()=>{
  const browser=await chromium.launch({headless:true,executablePath:process.env.CHROME_PATH||'C:/Program Files/Google/Chrome/Application/chrome.exe'});
  try{await serverFor(async base=>{
-  const context=await browser.newContext({serviceWorkers:'block'}),page=await context.newPage(),held=[];page.setDefaultTimeout(8000);
+  const context=await browser.newContext({serviceWorkers:'block',bypassCSP:true}),page=await context.newPage(),held=[];page.setDefaultTimeout(8000);
   await context.route('**/admin.html',route=>route.fulfill({contentType:'text/html;charset=utf-8',body:read('admin.html').replace(/<script\b[^>]*>[\s\S]*?<\/script>/g,'')}));
   await context.route('https://script.google.com/**',route=>held.push(route));
   await page.goto(base+'/admin.html',{waitUntil:'domcontentloaded'});

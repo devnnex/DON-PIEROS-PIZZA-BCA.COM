@@ -41,7 +41,7 @@ test('varios equipos y usuarios: asignar sincroniza avisos y mesas; abrir ventas
  const browser=await chromium.launch({headless:true,executablePath:process.env.CHROME_PATH||'C:/Program Files/Google/Chrome/Application/chrome.exe'});
  try{
   async function device(id){
-   const context=await browser.newContext({viewport:{width:1440,height:1100}}),page=await context.newPage();peers.set(id,page);page.on('pageerror',e=>errors.push(e.message));
+   const context=await browser.newContext({viewport:{width:1440,height:1100},bypassCSP:true}),page=await context.newPage();peers.set(id,page);page.on('pageerror',e=>errors.push(e.message));
    await page.exposeFunction('serverRpc',backend);await page.exposeFunction('sendPeer',({topic,event,payload})=>deliver(id,topic,event,payload));
    await page.route('https://bxyvxbutjlvoconfsjub.supabase.co/**',async route=>{
     const body=route.request().postDataJSON();for(const message of body.messages||[])await deliver(id,message.topic,message.event,message.payload);

@@ -18,7 +18,7 @@ async function fixture(width=1440,role='boss',{photos=false}={}){
     catalog.products.find(product=>product.name==='Porción mexicana').image_path='products/porcion-guardada.webp';
   }
   const browser=await chromium.launch({headless:true,executablePath:process.env.CHROME_PATH||'C:/Program Files/Google/Chrome/Application/chrome.exe'});
-  const context=await browser.newContext({viewport:{width,height:950}}),page=await context.newPage(),errors=[];
+  const context=await browser.newContext({viewport:{width,height:950},bypassCSP:true}),page=await context.newPage(),errors=[];
   if(photos)await context.route('https://fixture.supabase.co/storage/v1/object/public/product-images/**',route=>route.fulfill({contentType:'image/webp',body:fs.readFileSync(path.join(root,'images/ejemplos/pizza-porcion.webp'))}));
   page.setDefaultTimeout(10000);page.on('pageerror',error=>errors.push(error.message));
   await page.exposeFunction('backendCall',(action,payload)=>backend.call(action,payload));

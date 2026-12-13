@@ -6,7 +6,7 @@ test('cobros y avisos no bloquean la siguiente cuenta; botones destacados y coma
  await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
  const browser=await chromium.launch({headless:true,executablePath:process.env.CHROME_PATH||'C:/Program Files/Google/Chrome/Application/chrome.exe'});
  try{
-  const page=await browser.newPage({viewport:{width:1440,height:1000}}),errors=[];page.on('pageerror',error=>errors.push(error.message));page.setDefaultTimeout(8000);
+  const page=await browser.newPage({viewport:{width:1440,height:1000},bypassCSP:true}),errors=[];page.on('pageerror',error=>errors.push(error.message));page.setDefaultTimeout(8000);
   await page.goto('http://127.0.0.1:'+server.address().port);
   await page.addStyleTag({path:path.join(root,'style.css')});await page.addStyleTag({path:path.join(root,'waiter-orders.css')});
   for(const file of ['sales-shift.js','date-format.js','packaging.js','order-labels.js','order-details.js'])await page.addScriptTag({path:path.join(root,file)});

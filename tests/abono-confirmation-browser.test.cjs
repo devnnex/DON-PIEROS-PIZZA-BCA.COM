@@ -6,7 +6,7 @@ test('confirmar un abono termina, actualiza la cuenta vigente y permite reintent
  await new Promise(done=>server.listen(0,'127.0.0.1',done));
  const browser=await chromium.launch({executablePath:process.env.CHROME_PATH||'C:/Program Files/Google/Chrome/Application/chrome.exe',headless:true});
  try{for(const mode of ['normal','refresh','retry','offline-pending']){
-  const page=await browser.newPage(),errors=[];page.on('pageerror',error=>errors.push(error.message));
+  const page=await browser.newPage({bypassCSP:true}),errors=[];page.on('pageerror',error=>errors.push(error.message));
   await page.goto('http://127.0.0.1:'+server.address().port);
   await page.addScriptTag({path:path.join(root,'sales-shift.js')});
   const source=fs.readFileSync(path.join(root,'app.js'),'utf8');

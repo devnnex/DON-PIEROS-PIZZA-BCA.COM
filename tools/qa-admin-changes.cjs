@@ -4,7 +4,7 @@ const root=path.resolve(__dirname,'..');
 (async()=>{
  const browser=await chromium.launch({headless:true,executablePath:'C:/Program Files/Google/Chrome/Application/chrome.exe'});
  try{
-  const page=await browser.newPage({viewport:{width:1440,height:1000},serviceWorkers:'block'}),errors=[];
+  const page=await browser.newPage({viewport:{width:1440,height:1000},serviceWorkers:'block',bypassCSP:true}),errors=[];
   page.on('pageerror',e=>errors.push(e.message));
   await page.route('**/admin.html',route=>route.fulfill({contentType:'text/html; charset=utf-8',body:fs.readFileSync(path.join(root,'admin.html'),'utf8').replace(/<script\b[^>]*>[\s\S]*?<\/script>/g,'')}));
   await page.goto('http://127.0.0.1:4173/admin.html');

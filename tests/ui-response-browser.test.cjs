@@ -14,7 +14,7 @@ test('turno, secciones y escritura responden durante consultas remotas pendiente
  const browser=await chromium.launch({executablePath:process.env.CHROME_PATH||'C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe',headless:true});
  try {
   for(const width of [1440,390])for(const online of [true,false]){
-   const context=await browser.newContext({viewport:{width,height:900}}),page=await context.newPage();
+   const context=await browser.newContext({viewport:{width,height:900},bypassCSP:true}),page=await context.newPage();
    page.on('pageerror',error=>errors.push(error.message));
    await page.goto(`http://127.0.0.1:${server.address().port}/admin.html`);
    await page.addScriptTag({path:path.join(root,'date-format.js')});

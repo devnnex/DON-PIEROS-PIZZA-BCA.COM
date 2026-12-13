@@ -3,3 +3,6 @@ dist/
 artifacts/
 *.zip
 .env*
+*.log
+.clasp.json
+.clasprc.json

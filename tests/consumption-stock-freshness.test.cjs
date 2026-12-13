@@ -7,7 +7,7 @@ test('BCA actualiza Agregar consumo al recibir existencias, sin cerrar el modal 
  await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
  const browser=await chromium.launch({executablePath:process.env.CHROME_PATH||'C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe',headless:true});
  try{for(const role of ['boss','waiter']){
-  const page=await browser.newPage(),errors=[];page.on('pageerror',error=>errors.push(error.message));
+  const page=await browser.newPage({bypassCSP:true}),errors=[];page.on('pageerror',error=>errors.push(error.message));
   await page.goto('http://127.0.0.1:'+server.address().port);
   await page.addScriptTag({path:path.join(root,'sales-shift.js')});
   await page.addScriptTag({content:source.replace('  return { init };','  return { init, state, openConsumptionDialog, openPaymentDialog, renderConsumptionProductOptions, showConsumptionProductOptions, selectConsumptionProduct, applyRemoteInventoryItems, inventoryFor, paidInventoryPlan, validatePaidInventory, refreshConsumptionInventory };').replace('document.addEventListener("DOMContentLoaded", App.init);','window.stockApi=App;')});

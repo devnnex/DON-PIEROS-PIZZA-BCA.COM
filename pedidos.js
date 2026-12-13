@@ -23,6 +23,9 @@
   const localToppings = [];
   const localProducts = [];
   let products = [], toppingCatalog = [], paymentMethods = [], neighborhoods = [], categories = ["Todo el menú"];
+  const cartKey = 'don-pieros-cart-v2';
+  const pendingOrderKey = 'don_pieros_pending_order_v1';
+  let pendingOrderInMemory = null;
   const state = {
     category:'Todo el menú', query:'', active:null, selections:{}, quantity:1, editingKey:null,
     cart:[], cartStep:'cart', fulfillment:'', payment:'', selectedNeighborhood:null,
@@ -88,7 +91,10 @@
     ];
     // Stable per order: retries and reloads keep the same business recipient.
     const recipientIndex=[...String(order.requestId||orderId)].reduce((sum,char)=>sum+char.charCodeAt(0),0)%WHATSAPP_NUMBERS.length;
-    return `https://api.whatsapp.com/send?phone=${WHATSAPP_NUMBERS[recipientIndex]}&text=${encodeURIComponent(lines.join('\n'))}`;
+    const url = new URL('https://api.whatsapp.com/send');
+    url.searchParams.set('phone',WHATSAPP_NUMBERS[recipientIndex]);
+    url.searchParams.set('text',lines.join('\n'));
+    return url.href;
   }
 
   function notifyOrderCreated(orderId) {
@@ -136,11 +142,22 @@
     catch (_) { toast('Tu pedido ya está recibido', 'Toca Continuar a WhatsApp para abrir el chat.'); }
   }
 
-  try { state.cart = JSON.parse(localStorage.getItem('don-pieros-cart-v2') || '[]'); } catch { state.cart = []; }
+  state.cart = ['sessionStorage','localStorage'].map(storage=>readStoredValue(storage,cartKey)).find(Array.isArray) || [];
   const table = new URLSearchParams(location.search).get('table');
   if (table) $('#order-location').textContent = `Mesa ${table}`;
 
-  function saveCart() { try{localStorage.setItem('don-pieros-cart-v2', JSON.stringify(state.cart));}catch(_){/* Browsing and cart editing remain available without storage. */} updateCounts(); showAvailabilityAlert(); }
+  function writeCheckoutValue(key,value) {
+    for (const storage of ['localStorage','sessionStorage']) {
+      try {
+        window[storage].setItem(key,JSON.stringify(value));
+        if (storage === 'localStorage') {
+          try { sessionStorage.removeItem(key); } catch (_) {}
+        }
+        return;
+      } catch (_) {}
+    }
+  }
+  function saveCart() { writeCheckoutValue(cartKey,state.cart); updateCounts(); showAvailabilityAlert(); }
   function updateCounts() { const count = state.cart.reduce((sum,item) => sum + item.quantity, 0); $$('.cart-count').forEach(node => { node.textContent = count; }); $('#nav-cart').classList.toggle('has-items', count > 0); }
   function replayFeedback(element, className) {
     element.classList.remove(className);
@@ -188,6 +205,10 @@
       const product = liveProduct || item.productSnapshot;
       const reasons = [];
       if (!liveProduct || liveProduct.available === false) reasons.push('Este producto ya no está disponible.');
+      else if (liveProduct.modifiers.some(modifier=>{
+        const count = item.selections?.[modifier.id]?.length || 0;
+        return count > modifier.max || (modifier.required && count < Math.max(1,modifier.min));
+      })) reasons.push('Edita este producto para completar sus opciones.');
       const selectedIds = [...new Set(Object.values(item.selections || {}).flat())];
       selectedIds.forEach(id => {
         const topping = toppingCatalog.find(entry => entry.id === id);
@@ -211,14 +232,14 @@
     showOverlay('availability');
   }
 
-  function buildModifiers(definitions, toppingRows, absoluteSizePrices = true, catalogProducts = []) {
+  function buildModifiers(definitions, toppingRows, absoluteSizePrices = true, catalogProducts = [], combinedPricing = true) {
     if (!Array.isArray(definitions)) return [];
     return definitions.map(definition => {
       const source = String(definition.source || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').trim().toLowerCase();
       const pricingRole = /^tamano pizza\b/.test(source) ? 'size' : /^sabor(?:es)? pizza\b/.test(source) ? 'flavor' : 'extra';
       const options = toppingRows.filter(item => item.available !== false && item.kind === definition.source).map(item => ({...option(item.id, item.name, absoluteSizePrices && pricingRole === 'flavor' ? 0 : absoluteSizePrices && pricingRole === 'size' || definition.usePrice ? Number(item.price || 0) : 0),combinedSpecial:DonPierosCombinedPricing.isSpecial(item.name,toppingRows,catalogProducts)}));
       return group(definition.id, definition.name, definition.max === 1 ? 'single' : 'multiple', options, {
-        source:definition.source,pricingRole,absoluteSizePrices,required:Boolean(definition.required), min:Number(definition.min || 0), max:Number(definition.max || 99)
+        source:definition.source,pricingRole,absoluteSizePrices,combinedPricing,required:Boolean(definition.required), min:Number(definition.min || 0), max:Number(definition.max || 99)
       });
     });
   }
@@ -247,19 +268,19 @@
     return { description, modifiers: groups };
   }
 
-  function applyStoreData(data, absoluteSizePrices = data.pricingMode === 'size-total-v1') {
-      const combinedChickenFlavorKnown = data.combinedChickenFlavorKnown;
-      if(!Array.isArray(data))data=[{data:data.products},{data:data.toppings},{data:data.payments},{data:data.neighborhoods}];
-      const [productResult,toppingResult,paymentResult,neighborhoodResult] = data;
-      const toppingRows = DonPierosCombinedPricing.withChickenFlavor({products:productResult.data||[],toppings:toppingResult.data||[],combinedChickenFlavorKnown}).toppings;
+  function applyStoreData(data) {
+      const absoluteSizePrices = data.pricingMode === 'size-total-v1';
+      const combinedPricing = data.combinedPricingMode === 'flavors-v1' || typeof data.combinedChickenFlavorKnown === 'boolean';
+      const catalogProducts = data.products || [];
+      const toppingRows = data.toppings || [];
       toppingCatalog = toppingRows;
-      products = (productResult.data || []).map(row => ({
+      products = catalogProducts.map(row => ({
         id:row.id,name:row.name,category:row.category,price:Number(row.price),image:window.DonPierosImages.resolve(row),isExampleImage:!window.DonPierosImages.hasOwn(row),
         badge:row.badge,featured:row.featured,available:row.available,sort_order:row.sort_order,
-        ...clientProductDetails(row,buildModifiers(row.modifiers,toppingRows,absoluteSizePrices,productResult.data))
+        ...clientProductDetails(row,buildModifiers(row.modifiers,toppingRows,absoluteSizePrices,catalogProducts,combinedPricing))
       }));
-      paymentMethods = (paymentResult.data || []).filter(item => item.available !== false);
-      neighborhoods = (neighborhoodResult.data || []).filter(item => item.available !== false);
+      paymentMethods = (data.payments || []).filter(item => item.available !== false);
+      neighborhoods = (data.neighborhoods || []).filter(item => item.available !== false);
       let pricesChanged = false;
       state.cart.forEach(item => {
         const live = products.find(product => product.id === item.productId);
@@ -288,8 +309,7 @@
     const connection=$('#catalog-connection');
     try {
       const result = fast?.loadCatalog ? await fast.loadCatalog({force}) : await window.DonPierosServices.api('dp_get_catalog');
-      const data = [{data:result.products},{data:result.toppings},{data:result.payments},{data:result.neighborhoods}];
-      state.catalogReady = true; applyStoreData(data,result.pricingMode === 'size-total-v1');if(connection)connection.hidden=true;
+      applyStoreData(result);state.catalogReady = true;if(connection)connection.hidden=true;
     } catch(error) {
       if(connection){connection.hidden=false;connection.innerHTML='La carta sigue visible. Conéctate para verificar precios y disponibilidad. <button type="button" data-retry-catalog>Reintentar</button>';}
       else if(showError)toast('Carta pendiente de conexión',error.message);
@@ -325,19 +345,24 @@
   }
 
   function defaultSelections(product) { const values = {}; (product.modifiers || []).forEach(modifier => { values[modifier.id] = modifier.automaticOptionId ? [modifier.automaticOptionId] : []; }); return values; }
+  function optionPrice(modifier, option, modifiers, selections) {
+    return modifier.combinedPricing
+      ? DonPierosCombinedPricing.price(modifier,option,modifiers,selections)
+      : option.price;
+  }
   function productUnitPrice(product, selections = {}) {
     const modifiers = product.modifiers || [];
-    const base = modifiers.some(modifier => DonPierosCombinedPricing.isCombined(modifier.source) || modifier.pricingRole === 'size' && modifier.absoluteSizePrices !== false) ? 0 : product.price;
+    const base = modifiers.some(modifier => modifier.pricingRole === 'size' && modifier.absoluteSizePrices) ? 0 : product.price;
     return modifiers.reduce((sum,modifier) => sum + (selections?.[modifier.id] || []).reduce((value,id) => {
       const option = modifier.options.find(option => option.id === id);
-      return value + (option ? DonPierosCombinedPricing.price(modifier,option,modifiers,selections) : 0);
+      return value + (option ? optionPrice(modifier,option,modifiers,selections) : 0);
     },0),base);
   }
   function productPriceLabel(product) {
     const sizes = (product.modifiers || []).filter(modifier => modifier.pricingRole === 'size' && modifier.absoluteSizePrices !== false);
     if (sizes.length) {
       if (sizes.some(modifier => !modifier.options.length)) return 'Tamaños no disponibles';
-      return 'Desde ' + money(sizes.reduce((sum,modifier) => sum + Math.min(...modifier.options.map(option => DonPierosCombinedPricing.price(modifier,option,product.modifiers,{}))),0));
+      return 'Desde ' + money(sizes.reduce((sum,modifier) => sum + Math.min(...modifier.options.map(option => optionPrice(modifier,option,product.modifiers,{}))),0));
     }
     return ((product.modifiers || []).some(modifier => modifier.options.some(option => option.price > 0)) ? 'Desde ' : '') + money(product.price);
   }
@@ -366,7 +391,7 @@
     const product = state.active; if (!product) return;
     const modifiers = (product.modifiers || []).filter(modifier => !modifier.automaticOptionId || (state.selections[modifier.id] || []).some(id => id !== modifier.automaticOptionId)).map(modifier => `<fieldset class="modifier" data-modifier="${escapeHtml(modifier.id)}" tabindex="-1"><legend>${escapeHtml(modifier.name)}<small class="requirement-badge ${modifier.required && !groupIsComplete(modifier) ? 'is-pending' : ''}">${modifier.required ? 'Obligatorio' : `Opcional${modifier.max ? ` · Máx. ${modifier.max}` : ''}`}</small></legend>${modifier.options.map(item => {
       const checked = (state.selections[modifier.id] || []).includes(item.id);
-      const price=modifier.pricingRole==='size'?money(DonPierosCombinedPricing.price(modifier,item,product.modifiers,state.selections)+(modifier.absoluteSizePrices===false&&!DonPierosCombinedPricing.isCombined(modifier.source)?product.price:0)):item.price?`+${money(item.price)}`:'Incluido';
+      const price=modifier.pricingRole==='size'?money(optionPrice(modifier,item,product.modifiers,state.selections)+(modifier.absoluteSizePrices?0:product.price)):item.price?`+${money(item.price)}`:'Incluido';
       return `<label class="option"><span><input type="${modifier.type === 'single' ? 'radio' : 'checkbox'}" name="${escapeHtml(modifier.id)}" value="${escapeHtml(item.id)}" data-group="${escapeHtml(modifier.id)}" ${checked ? 'checked' : ''}>${escapeHtml(item.name)}</span><em>${price}</em></label>`;
     }).join('')}</fieldset>`).join('');
     const complete = !firstMissingGroup();
@@ -380,9 +405,9 @@
     $('[data-quantity="detail"] b').textContent = state.quantity;
     (state.active?.modifiers || []).forEach(modifier => {
       const field = $(`.modifier[data-modifier="${CSS.escape(modifier.id)}"]`);
-      if (DonPierosCombinedPricing.isCombined(modifier.source)) modifier.options.forEach(option => {
+      if (modifier.combinedPricing && DonPierosCombinedPricing.isCombined(modifier.source)) modifier.options.forEach(option => {
         const label = field?.querySelector(`input[value="${CSS.escape(option.id)}"]`)?.closest('label')?.querySelector('em');
-        if (label) label.textContent = money(DonPierosCombinedPricing.price(modifier,option,state.active.modifiers,state.selections));
+        if (label) label.textContent = money(optionPrice(modifier,option,state.active.modifiers,state.selections));
       });
       const complete = groupIsComplete(modifier);
       const selected = (state.selections[modifier.id] || []).length > 0;
@@ -409,7 +434,9 @@
     }
     const selectionLabels = {};
     (state.active.modifiers || []).forEach(modifier => { selectionLabels[modifier.id] = (state.selections[modifier.id] || []).map(id => modifier.options.find(item => item.id === id)?.name).filter(Boolean); });
-    const item = { key:state.editingKey || `${state.active.id}-${Date.now()}`, productId:state.active.id, productSnapshot:{...state.active}, quantity:state.quantity, selections:JSON.parse(JSON.stringify(state.selections)), selectionLabels, unitPrice:selectedUnitPrice() };
+    if (!state.editingKey && state.cart.length >= 60) return toast('Alcanzaste el límite','Cada pedido admite hasta 60 productos distintos.');
+    const live = productById(state.active.id) || state.active;
+    const item = { key:state.editingKey || `${state.active.id}-${Date.now()}`, productId:state.active.id, productSnapshot:{...live}, quantity:state.quantity, selections:JSON.parse(JSON.stringify(state.selections)), selectionLabels, unitPrice:productUnitPrice(live,state.selections) };
     state.cart = state.editingKey ? state.cart.map(entry => entry.key === state.editingKey ? item : entry) : [...state.cart,item];
     saveCart(); hideOverlay('product'); toast(state.editingKey ? 'Producto actualizado' : 'Agregado a tu pedido', `${item.quantity} × ${state.active.name}`, true); state.active = null; state.editingKey = null;
   }
@@ -583,13 +610,41 @@
     renderCart();
   }
   function guideCheckoutField(selector,title,copy) { const field = $(selector,$('#checkout-form')); if (!field) return; const target = field.type === 'radio' ? field.closest('.checkout-choice') : field.closest('label'); target.classList.add('checkout-attention'); target.scrollIntoView({behavior:'smooth',block:'center'}); field.focus({preventScroll:true}); toast(title,copy); }
-  function getPendingOrderId() { let id=localStorage.getItem("don_pieros_pending_order_id"); if(!id){id=typeof crypto.randomUUID==='function'?crypto.randomUUID():'10000000-1000-4000-8000-100000000000'.replace(/[018]/g,c=>(c^crypto.getRandomValues(new Uint8Array(1))[0]&15>>c/4).toString(16));localStorage.setItem("don_pieros_pending_order_id",id);}return id; }
-  function readPendingOrder(){try{const pending=JSON.parse(localStorage.getItem('don_pieros_pending_order_v1')||'null');return pending?.order?.requestId ? pending : null;}catch(_){return null;}}
-  function cartFingerprint(){return JSON.stringify(state.cart.map(item=>[item.key,item.quantity,item.unitPrice]));}
+  function newOrderId() {
+    return typeof crypto.randomUUID === 'function' ? crypto.randomUUID()
+      : '10000000-1000-4000-8000-100000000000'.replace(/[018]/g,c=>(c^crypto.getRandomValues(new Uint8Array(1))[0]&15>>c/4).toString(16));
+  }
+  function readStoredValue(storage,key) {
+    try { return JSON.parse(window[storage].getItem(key) || 'null'); } catch (_) { return null; }
+  }
+  function readPendingOrder() {
+    return [pendingOrderInMemory, readStoredValue('sessionStorage',pendingOrderKey), readStoredValue('localStorage',pendingOrderKey)]
+      .find(pending => pending?.order?.requestId);
+  }
+  function savePendingOrder(order, cartFingerprint) {
+    pendingOrderInMemory = {order, cartFingerprint};
+    writeCheckoutValue(pendingOrderKey,pendingOrderInMemory);
+  }
+  function clearPendingOrder(requestId) {
+    pendingOrderInMemory = null;
+    for (const storage of ['localStorage', 'sessionStorage']) {
+      try {
+        if (readStoredValue(storage,pendingOrderKey)?.order?.requestId === requestId) window[storage].removeItem(pendingOrderKey);
+        window[storage].removeItem('don_pieros_pending_order_id');
+      } catch (_) {}
+    }
+  }
+  function cartFingerprint(legacy = false) {
+    return JSON.stringify(state.cart.map(item=>[item.key,item.quantity,legacy?item.unitPrice:item.selections]));
+  }
   async function confirmOrder() {
     if (state.cartStep === 'sending' || state.receiptBusy) return;
     const pending=readPendingOrder();if(pending)return sendOrder(pending.order,pending.cartFingerprint);
-    if (!state.catalogReady) { void loadStoreData(true); return toast('Actualizando la carta','Estamos verificando los precios y la disponibilidad antes de confirmar.'); }
+    if (!state.catalogReady) {
+      if (state.checkoutError) await refreshOrderPrices();
+      else { void loadStoreData(true); toast('Actualizando la carta','Estamos verificando los precios y la disponibilidad antes de confirmar.'); }
+      return;
+    }
     if (delivery.preparing) return toast('Un momento', 'Espera a que termine la solicitud de ubicación o continúa sin compartirla.');
     const digits = state.customer.phone.replace(/\D/g,'');
     if (cartAvailabilityIssues().length) {
@@ -607,10 +662,8 @@
     if (!state.payment) return guideCheckoutField('[name="payment"]','Selecciona el pago','Elige un método de pago para continuar.');
     if (!isOrdersConfigured) return toast('Pedidos aún no disponibles','Estamos terminando de conectar la carta. Puedes contactarnos por WhatsApp.');
     const selectedPayment = paymentMethods.find(method => method.id === state.payment);
-    let requestId;
-    try{requestId=getPendingOrderId();}catch(_){return toast('No pudimos preparar el pedido','Tu navegador bloquea el almacenamiento necesario para evitar pedidos duplicados. Habilítalo o contáctanos por WhatsApp.');}
     const order = {
-      requestId, paymentId:state.payment, neighborhoodId:state.selectedNeighborhood?.id || "",
+      requestId:newOrderId(), paymentId:state.payment, neighborhoodId:state.selectedNeighborhood?.id || "",
       customerName:state.customer.name,phone:digits,fulfillment:state.fulfillment,
       address:state.customer.address,neighborhood:state.customer.neighborhood.trim(),deliveryFee:deliveryFee(),deliveryFeePending:deliveryFeePending(),
       subtotal:subtotal(),packagingFee:packagingFee(),paymentMethod:selectedPayment?.name || state.payment,paymentValue:selectedPayment?.account_value || '',notes:state.customer.notes,
@@ -620,43 +673,83 @@
     if (state.fulfillment === 'delivery' && delivery.payload()) order.liveLocation = delivery.payload();
     return sendOrder(order,cartFingerprint());
   }
+  async function requestOrder(order) {
+    const controller=typeof AbortController==='function'?new AbortController():null;let timer;
+    try {
+      const result = await Promise.race([
+        fetch(CONFIG.appsScriptUrl, { method:'POST',headers:{'Content-Type':'text/plain;charset=utf-8'},...(controller?{signal:controller.signal}:{}),body:JSON.stringify({action:'createOrder',order,clientSignals:true}) }).then(response=>{
+          if(!response.ok)throw new Error('El servicio de pedidos está ocupado.');
+          return response.json();
+        }),
+        new Promise((_,reject)=>{timer=setTimeout(()=>{controller?.abort();const error=Error('La conexión tardó. Puedes verificar sin duplicar tu pedido.');error.name='AbortError';reject(error);},45000);})
+      ]);
+      if (['ORDER_VALIDATION','ORDER_PRICE_CHANGED'].includes(result?.code)) return result;
+      if (!result?.ok || !/^DP-[\w-]+$/.test(result.orderId)) throw new Error('Confirmación pendiente.');
+      return result;
+    } finally { clearTimeout(timer); }
+  }
   async function sendOrder(order,fingerprint) {
-    try{localStorage.setItem('don_pieros_pending_order_v1',JSON.stringify({order,cartFingerprint:fingerprint}));}catch(_){return toast('No pudimos conservar tu pedido','Libera espacio en el navegador e intenta nuevamente.');}
+    if (state.cartStep === 'sending') return;
+    savePendingOrder(order,fingerprint);
     state.checkoutError = '';
     clearTimeout(toast.timer); clearTimeout(toast.hideTimer); $('#toast').hidden = true;
     state.cartStep = 'sending';
     renderCart();
-    const controller=typeof AbortController==='function'?new AbortController():null;let timer;
+    let result;
     try {
-      const result = await Promise.race([
-        fetch(CONFIG.appsScriptUrl, { method:'POST',headers:{'Content-Type':'text/plain;charset=utf-8'},...(controller?{signal:controller.signal}:{}),body:JSON.stringify({action:'createOrder',order,clientSignals:true}) }).then(response=>response.json()),
-        new Promise((_,reject)=>{timer=setTimeout(()=>{controller?.abort();const error=Error('La conexión tardó. Puedes verificar sin duplicar tu pedido.');error.name='AbortError';reject(error);},45000);})
-      ]);
-      if (!result.ok) {const error=new Error(result.error || 'No se pudo crear la orden.');error.confirmedRejected=result.code==='ORDER_VALIDATION';throw error;}
+      try { result = await requestOrder(order); }
+      catch (error) {
+        if (error.name === 'AbortError' || navigator.onLine === false) throw error;
+        await new Promise(resolve=>setTimeout(resolve,1200));
+        result = await requestOrder(order);
+      }
+    } catch (_) {
+      state.cartStep='recovery';
+      renderCart();
+      return;
+    }
+    if (!result.ok) {
+      clearPendingOrder(order.requestId);
+      state.fulfillment = order.fulfillment;
+      state.payment = order.paymentId;
+      state.customer = {name:order.customerName,phone:order.phone,address:order.address,neighborhood:order.neighborhood,notes:order.notes};
+      setNeighborhood(order.neighborhood);
+      const priceChanged = result.code === 'ORDER_PRICE_CHANGED' || /^(?:El precio de .+|La tarifa del domicilio) cambió\./.test(result.error || '');
+      if (priceChanged) state.catalogReady = false;
+      state.cartStep = 'checkout';
+      state.checkoutError = priceChanged
+        ? 'Actualizando el total de tu pedido…'
+        : (result.error || 'Revisa los datos de tu pedido.');
+      renderCart();
+      if (priceChanged) {
+        await refreshOrderPrices();
+      } else void loadStoreData(true);
+      return;
+    }
+    const confirmed = {...order,subtotal:result.subtotal,deliveryFee:result.deliveryFee,packagingFee:Number(result.packagingFee)||0,
+      items:Array.isArray(result.orderItems)?result.orderItems:order.items,deliveryFeePending:!!result.deliveryFeePending,
+      neighborhood:result.neighborhood||order.neighborhood};
+    const whatsappUrl = orderWhatsAppUrl(confirmed,result.orderId,result.total,result.queuePosition,result.ordersAhead);
+    try {
       notifyOrderCreated(result.orderId);
       await waitForReception(result.orderId);
-      order.subtotal = result.subtotal; order.deliveryFee = result.deliveryFee;order.packagingFee=Number(result.packagingFee)||0;
-      if(Array.isArray(result.orderItems))order.items=result.orderItems;
-      order.deliveryFeePending=!!result.deliveryFeePending;
-      if(result.neighborhood)order.neighborhood=result.neighborhood;
-      const whatsappUrl = orderWhatsAppUrl(order, result.orderId, result.total,result.queuePosition,result.ordersAhead);
-      localStorage.removeItem('don_pieros_pending_order_v1');localStorage.removeItem('don_pieros_pending_order_id');
-      state.customer.name=order.customerName;state.queuePosition = result.queuePosition; state.ordersAhead = result.ordersAhead; state.lastWhatsappUrl = whatsappUrl; state.lastOrderId = result.orderId; state.orderTotal = result.total; state.cartStep = 'success';
-      if(cartFingerprint()===fingerprint)state.cart=[];
-      state.payment='';state.receipt=null;saveCart();renderCart();
-      clearTimeout(state.redirectTimer);
-      state.redirectTimer=setTimeout(()=>{if(state.cartStep==='success'&&!$('#cart-overlay').hidden)openOrderWhatsApp(whatsappUrl);},4000);
-    } catch (error) {
-      if(error.confirmedRejected){
-        localStorage.removeItem('don_pieros_pending_order_v1');localStorage.removeItem('don_pieros_pending_order_id');state.cartStep='checkout';
-        state.checkoutError=/^El precio de .+ cambió\./.test(error.message)
-          ? 'No pudimos enviar tu pedido. Intenta nuevamente o contáctanos por WhatsApp.'
-          : 'Tu pedido no se envió. '+(error.message||'Revisa los datos e intenta nuevamente.');
-        void loadStoreData(true);
-      }
-      else state.cartStep='recovery';
-      renderCart();
-    }finally{clearTimeout(timer);}
+    } catch (_) { /* The order is already stored. */ }
+    clearPendingOrder(order.requestId);
+    state.customer.name=order.customerName;state.queuePosition = result.queuePosition; state.ordersAhead = result.ordersAhead; state.lastWhatsappUrl = whatsappUrl; state.lastOrderId = result.orderId; state.orderTotal = result.total; state.cartStep = 'success';
+    if(cartFingerprint()===fingerprint || cartFingerprint(true)===fingerprint)state.cart=[];
+    state.payment='';state.receipt=null;saveCart();renderCart();
+    clearTimeout(state.redirectTimer);
+    state.redirectTimer=setTimeout(()=>{if(state.cartStep==='success'&&!$('#cart-overlay').hidden)openOrderWhatsApp(whatsappUrl);},4000);
+  }
+  async function refreshOrderPrices() {
+    // If a refresh predates the rejection, request another catalog after it.
+    if (catalogLoading) await catalogLoading;
+    state.catalogReady = false;
+    await loadStoreData(true);
+    state.checkoutError = state.catalogReady
+      ? 'Revisa el total actualizado y confirma tu pedido.'
+      : 'Vuelve a conectar para verificar el total de tu pedido.';
+    if (state.cartStep === 'checkout') renderCart();
   }
 
   $('#categories').addEventListener('click', event => { const button = event.target.closest('[data-category]'); if (!button) return; state.category = button.dataset.category; renderCategories(); renderProducts(); });
@@ -666,7 +759,7 @@
   $('#clear-search').addEventListener('click', () => { state.query = ''; $('#search').value = ''; $('#clear-search').hidden = true; renderProducts(); });
   $('#products').addEventListener('click', event => { if (event.target.id === 'reset-filter') { state.favoritesOnly=false;$('#favorites').classList.remove('active');state.query = ''; state.category = 'Todo el menú'; $('#search').value = ''; renderCategories(); renderProducts(); } });
   $('#product-detail').addEventListener('change', event => { const input = event.target.closest('[data-group]'); if (!input) return; const modifier = state.active.modifiers.find(item => item.id === input.dataset.group); const current = state.selections[modifier.id] || []; if (modifier.type === 'single') state.selections[modifier.id] = [input.value]; else if (input.checked) { if (modifier.max && current.length >= modifier.max) { input.checked = false; return toast('Máximo alcanzado',`Puedes elegir hasta ${modifier.max} opciones.`); } state.selections[modifier.id] = [...current,input.value]; } else state.selections[modifier.id] = current.filter(id => id !== input.value); refreshDetailTotal(); });
-  $('#product-detail').addEventListener('click', event => { const quantity = event.target.closest('[data-qty]'); if (quantity) { state.quantity = Math.max(1,state.quantity + (quantity.dataset.qty === 'plus' ? 1 : -1)); refreshDetailTotal(); } if (event.target.closest('#add-product')) addActive(); });
+  $('#product-detail').addEventListener('click', event => { const quantity = event.target.closest('[data-qty]'); if (quantity) { state.quantity = Math.min(99,Math.max(1,state.quantity + (quantity.dataset.qty === 'plus' ? 1 : -1))); refreshDetailTotal(); } if (event.target.closest('#add-product')) addActive(); });
   $('[data-close="product"]').addEventListener('click', () => hideOverlay('product'));
   $('#product-overlay').addEventListener('click', event => { if (event.target.id === 'product-overlay') hideOverlay('product'); });
   $('#header-cart').addEventListener('click', openCart); $('#nav-cart').addEventListener('click', openCart);
@@ -684,7 +777,7 @@
     if (event.target.closest('#receipt-remove')) { state.receiptRevision++; state.receiptBusy = false; state.receipt = null; $('#checkout-receipt').innerHTML = receiptMarkup(); $('#confirm-order').disabled = false; return; }
     const remove = event.target.closest('[data-delete]'); if (remove) { state.cart = state.cart.filter(item => item.key !== remove.dataset.delete); saveCart(); renderCart(); return; }
     const edit = event.target.closest('[data-edit]'); if (edit) { const item = state.cart.find(entry => entry.key === edit.dataset.edit); hideOverlay('cart'); openProduct(productById(item.productId) || item.productSnapshot,item); return; }
-    const quantity = event.target.closest('[data-quantity] [data-qty]'); if (quantity) { const wrapper = quantity.closest('[data-quantity]'), item = state.cart.find(entry => entry.key === wrapper.dataset.quantity); item.quantity = Math.max(1,item.quantity + (quantity.dataset.qty === 'plus' ? 1 : -1)); saveCart(); renderCart(); return; }
+    const quantity = event.target.closest('[data-quantity] [data-qty]'); if (quantity) { const wrapper = quantity.closest('[data-quantity]'), item = state.cart.find(entry => entry.key === wrapper.dataset.quantity); item.quantity = Math.min(99,Math.max(1,item.quantity + (quantity.dataset.qty === 'plus' ? 1 : -1))); saveCart(); renderCart(); return; }
     const suggestion = event.target.closest('[data-neighborhood]'); if (suggestion) { chooseNeighborhood(suggestion.dataset.neighborhood); return; }
     if (event.target.closest('#copy-payment')) { const method = paymentMethods.find(item => item.id === state.payment); void copyText(method.account_value).then(copied=>{if(copied)toast('Dato copiado',method.account_value);}).catch(() => toast('No pudimos copiar', 'Mantén presionado el dato para copiarlo.')); }
     if (event.target.closest('#continue-shopping') || event.target.closest('#explore-menu')) hideOverlay('cart');

@@ -77,7 +77,7 @@ test('Carta: carga múltiple, confirmación, persistencia entre dispositivos, re
   await admin.setViewportSize({width:1280,height:720});
   await admin.locator('#menuCardsUpload').setInputFiles(first);await admin.waitForFunction(()=>document.querySelector('#menuCardLibrary').getAttribute('aria-busy')==='false');assert.equal(records.size,2);
   // Segundo contexto de navegador: no comparte almacenamiento con la administración.
-  const clientContext=await browser.newContext({viewport:{width:375,height:812},isMobile:true,hasTouch:true});
+  const clientContext=await browser.newContext({viewport:{width:375,height:812},isMobile:true,hasTouch:true,bypassCSP:true});
   const client=await clientContext.newPage();await setup(client,false);
   const readsBeforePreload=calls.filter(([op,arg])=>op==='rpc'&&arg.name==='pos_get_menu_cards').length;
   await client.evaluate(()=>MenuCards.preload());

@@ -6,7 +6,7 @@ const clean=file=>fs.readFileSync(path.join(root,file),'utf8').replace(/<script\
 test('Carta mantiene cuatro opciones, visor adaptable, lupa, arrastre y restablecimiento por doble clic',async()=>{
  const browser=await chromium.launch({executablePath:process.env.CHROME_PATH||'C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe',headless:true});
  try{for(const width of [1440,390]){
-  const page=await browser.newPage({viewport:{width,height:900},hasTouch:width<640,isMobile:width<640}),errors=[];page.on('pageerror',error=>errors.push(error.message));
+  const page=await browser.newPage({viewport:{width,height:900},hasTouch:width<640,isMobile:width<640,bypassCSP:true}),errors=[];page.on('pageerror',error=>errors.push(error.message));
   await page.setContent(clean('index.html'));
   await page.addStyleTag({content:fs.readFileSync(path.join(root,'style.css'),'utf8')});await page.addStyleTag({content:fs.readFileSync(path.join(root,'menu-cards.css'),'utf8')});
   const positions=await page.locator('.quick-actions .request-btn').evaluateAll(nodes=>nodes.map(node=>({text:node.textContent.trim(),x:node.getBoundingClientRect().x,y:node.getBoundingClientRect().y})));
@@ -49,7 +49,7 @@ test('Carta mantiene cuatro opciones, visor adaptable, lupa, arrastre y restable
 test('los indicadores quedan alineados y el selector busca por palabras sin tildes o por siglas, con raton y teclado',async()=>{
  const browser=await chromium.launch({executablePath:process.env.CHROME_PATH||'C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe',headless:true});
  try{for(const width of [1440,390]){
-  const page=await browser.newPage({viewport:{width,height:900}});await page.setContent(clean('admin.html'));await page.addStyleTag({content:fs.readFileSync(path.join(root,'style.css'),'utf8')});
+  const page=await browser.newPage({viewport:{width,height:900},bypassCSP:true});await page.setContent(clean('admin.html'));await page.addStyleTag({content:fs.readFileSync(path.join(root,'style.css'),'utf8')});
   await page.evaluate(()=>{document.body.classList.add('admin-authenticated');document.querySelector('#dashboard').classList.add('section-active');const status=document.querySelector('#realtimeStatus');status.className='live-status live';status.innerHTML='<svg width="18" height="18"></svg> En vivo';});
   if(await page.locator('#softwareStatus').count()){
    const pair=await page.locator('#realtimeStatus, #softwareStatus').evaluateAll(nodes=>nodes.map(node=>{const r=node.getBoundingClientRect();return {y:r.y,h:r.height};}));

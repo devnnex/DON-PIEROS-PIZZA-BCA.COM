@@ -14,7 +14,7 @@ test('venta individual: datos persistentes, domicilio con caja y retorno al catÃ
  await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
  const browser=await chromium.launch({headless:true,executablePath:process.env.CHROME_PATH||'C:/Program Files/Google/Chrome/Application/chrome.exe'});
  try{for(const width of [1440,390]){
-  const backend=harness(),context=await browser.newContext({viewport:{width,height:1000}}),page=await context.newPage(),errors=[];
+  const backend=harness(),context=await browser.newContext({viewport:{width,height:1000},bypassCSP:true}),page=await context.newPage(),errors=[];
   await page.exposeFunction('backendCall',(action,payload)=>backend.call(action,payload));
   page.on('pageerror',error=>errors.push(error.message));page.setDefaultTimeout(10000);
   await page.goto(`http://127.0.0.1:${server.address().port}/admin.html`);

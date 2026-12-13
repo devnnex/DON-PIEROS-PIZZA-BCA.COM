@@ -7,8 +7,9 @@
  */
 
 var APP = {
-  version: "3.24.0-donpieros",
+  version: "3.25.0-donpieros",
   spreadsheetId: "1uzIMd_xhCsICQgdlYcZuEgOfq07XUt9iFCume64LT2E",
+  supabaseUrl: "https://bxyvxbutjlvoconfsjub.supabase.co",
   properties: {
     schemaVersion: "DP_SCHEMA_VERSION",
     supabaseUrl: "DP_SUPABASE_URL",
@@ -118,11 +119,11 @@ function doGet() {
       service: "DON PIEROS PIZZA",
       version: APP.version,
       configured: isConfigured_(),
-      capabilities: { sharedIndividualSales:true,onlineOrders: true, webCheckout:true,orderDeletion: true, fastOrderReception: true, catalog: true, queue: true, receipts: false, liveLocation: false },
-      spreadsheetId: APP.spreadsheetId
+      capabilities: { sharedIndividualSales:true,onlineOrders: true, webCheckout:true,orderDeletion: true, fastOrderReception: true, catalog: true, queue: true, receipts: false, liveLocation: false }
     });
   } catch (error) {
-    return jsonOutput_({ ok: false, service: "DON PIEROS PIZZA", version: APP.version, error: String(error.message || error) });
+    console.error(error);
+    return jsonOutput_({ ok: false, service: "DON PIEROS PIZZA", version: APP.version, error: "El servicio no está disponible en este momento." });
   }
 }
 
@@ -132,9 +133,19 @@ function doPost(e) {
 }
 
 function apiRequest(payloadText) {
+  if (typeof payloadText !== "string" || payloadText.length > 4 * 1024 * 1024) {
+    return { ok: false, retryable: false, code: "INVALID_REQUEST", error: "La solicitud supera el tamaño permitido." };
+  }
   var request = {};
   try {
-    request = JSON.parse(String(payloadText || "{}"));
+    request = JSON.parse(payloadText || "{}");
+  } catch (_) {
+    return { ok: false, retryable: false, code: "INVALID_REQUEST", error: "Solicitud inválida." };
+  }
+  if (!request || typeof request.action !== "string" || !/^[a-zA-Z_]{1,64}$/.test(request.action)) {
+    return { ok: false, retryable: false, code: "INVALID_REQUEST", error: "Solicitud inválida." };
+  }
+  try {
     ensureSystemReady_();
     if (/^dp_/.test(request.action || "") || request.action === "createOrder") return dpDispatch_(request);
     if (request.action === "bootstrap") {
@@ -237,6 +248,13 @@ function apiRequest(payloadText) {
     result.ok = true;
     return result;
   } catch (error) {
+    if (request.action === "createOrder") {
+      if (["ORDER_VALIDATION", "ORDER_PRICE_CHANGED"].indexOf(error.code) >= 0) {
+        return { ok: false, retryable: false, code: error.code, error: error.message };
+      }
+      console.error(error);
+      return { ok: false, retryable: true, code: "ORDER_PENDING", error: "Estamos verificando tu pedido. Puedes volver a verificarlo con el mismo identificador." };
+    }
     try {
       appendAudit_("API_ERROR", request.action || "unknown", "Sistema", "ERROR", String(error.message || error));
     } catch (auditError) {
@@ -360,7 +378,7 @@ function bootstrapConnection_(payload, origin, authToken) {
     supabaseUrl: String(payload.supabaseUrl || "").trim().replace(/\/$/, ""),
     supabaseAnonKey: String(payload.supabaseAnonKey || "").trim()
   };
-  if (!/^https:\/\/[a-z0-9]+\.supabase\.co$/i.test(candidate.supabaseUrl) || !candidate.supabaseAnonKey) {
+  if (candidate.supabaseUrl !== APP.supabaseUrl || !candidate.supabaseAnonKey) {
     throw new Error("La conexion operativa enviada por el panel esta incompleta.");
   }
   var user = validateSupabaseUserWithConfig_(authToken, candidate);
@@ -1689,7 +1707,7 @@ function getConfig_() {
   if (cached) return JSON.parse(cached);
   var properties = PropertiesService.getScriptProperties();
   var config = {
-    supabaseUrl: properties.getProperty(APP.properties.supabaseUrl) || "",
+    supabaseUrl: APP.supabaseUrl,
     supabaseAnonKey: properties.getProperty(APP.properties.supabaseAnonKey) || "",
     allowedOrigins: String(properties.getProperty(APP.properties.allowedOrigins) || "").split(",").map(function (origin) { return origin.trim(); }).filter(Boolean),
     timezone: properties.getProperty(APP.properties.timezone) || "America/Bogota"
@@ -1767,7 +1785,7 @@ var DP_STATUSES = ['nueva','atendiendo','lista','despachada','cancelada'];
 
 function dpSeedProperties_() {
   var props = PropertiesService.getScriptProperties();
-  if (!props.getProperty(APP.properties.supabaseUrl)) props.setProperty(APP.properties.supabaseUrl, 'https://bxyvxbutjlvoconfsjub.supabase.co');
+  props.setProperty(APP.properties.supabaseUrl, APP.supabaseUrl);
   if (!props.getProperty(APP.properties.supabaseAnonKey)) {
     var values = getSpreadsheet_().getSheetByName(APP.sheets.config).getDataRange().getValues();
     values.forEach(function (row) { if (row[0] === 'SUPABASE_ANON_KEY') props.setProperty(APP.properties.supabaseAnonKey, String(row[1] || '')); });
@@ -1861,7 +1879,7 @@ function dpMoney_(value) {
   if (!isFinite(number) || number < 0 || number > 100000000) throw new Error('Valor monetario inválido.');
   return Math.round(number);
 }
-function dpRejectOrder_(message){var error=new Error(message);error.retryable=false;error.code='ORDER_VALIDATION';throw error;}
+function dpRejectOrder_(message,code){var error=new Error(message);error.retryable=false;error.code=code||'ORDER_VALIDATION';throw error;}
 function dpRows_(key) {
   var definition = DP_TABLES[key], sheet = getSpreadsheet_().getSheetByName(definition.name);
   if (sheet.getLastRow() < 2) return [];
@@ -1995,8 +2013,11 @@ function dpSaveDeliverySector_(payload,user) {
 
 function dpCatalog_(admin) {
   var cache = CacheService.getScriptCache(), cached = !admin && cache.get('DP_CATALOG');
-  if(cached) return JSON.parse(cached);
-  var result={ok:true,pricingMode:'size-total-v1',revision:PropertiesService.getScriptProperties().getProperty('DP_CATALOG_REVISION') || '0'};
+  if(cached) {
+    var cachedCatalog = JSON.parse(cached);
+    if (cachedCatalog.combinedPricingMode === 'flavors-v1') return cachedCatalog;
+  }
+  var result={ok:true,pricingMode:'size-total-v1',combinedPricingMode:'flavors-v1',revision:PropertiesService.getScriptProperties().getProperty('DP_CATALOG_REVISION') || '0'};
   ['products','toppings','payments','neighborhoods'].forEach(function(key){
     var rows=dpRows_(key);
     if(key==='toppings')result.combinedChickenFlavorKnown=rows.some(function(option){return normalizeSearch_(option.kind)==='sabor pizza combinada'&&/^(solo pollo|pollo solo|pollo)$/.test(normalizeSearch_(option.name));});
@@ -2177,14 +2198,14 @@ function dpPriceOrderItems_(lines,catalog,fulfillment,managerPrices) {
         unitPrice=line.manualUnitPrice;
       }
     }
-    if(Number(line.unitPrice)!==unitPrice)throw new Error('El precio de '+product.name+' cambió. Actualiza la carta antes de confirmar.');
+    if(Number(line.unitPrice)!==unitPrice)dpRejectOrder_('El precio de '+product.name+' cambió. Actualiza la carta antes de confirmar.','ORDER_PRICE_CHANGED');
     var box=dpBox_(product,managerPrices?labels:sizeLabels);
     return {productId:product.id,name:product.name,quantity:quantity,unitPrice:unitPrice,selections:labels,selectionIds:selected,packagingSize:box.size,packagingUnitFee:fulfillment==='dinein'?0:box.fee,fulfillment:fulfillment};
   });
 }
 function dpPriceOrder_(raw,catalog) {
-  if(!raw)throw new Error('Pedido inválido.');
-  var fulfillment=raw.fulfillment==='delivery'?'delivery':raw.fulfillment==='dinein'?'dinein':'pickup';
+  if(!raw||['pickup','delivery','dinein'].indexOf(raw.fulfillment)<0)throw new Error('Selecciona cómo quieres recibir tu pedido.');
+  var fulfillment=raw.fulfillment;
   var items=dpPriceOrderItems_(raw.items,catalog,fulfillment,false);
   var neighborhood=null,deliveryFee=0,deliveryFeePending=false,neighborhoodName='';
   if(fulfillment==='delivery') {
@@ -2195,7 +2216,7 @@ function dpPriceOrder_(raw,catalog) {
     if(dpText_(raw.address,300).length<5||(!neighborhood&&neighborhoodName.length<2))throw new Error('Escribe un barrio y una dirección válida.');
     if(neighborhood){neighborhoodName=neighborhood.name;deliveryFee=dpMoney_(neighborhood.delivery_fee);}
     else deliveryFeePending=true;
-    if(Number(raw.deliveryFee)!==deliveryFee)throw new Error('La tarifa del domicilio cambió. Actualiza la carta.');
+    if(Number(raw.deliveryFee)!==deliveryFee)dpRejectOrder_('La tarifa del domicilio cambió. Actualiza la carta.','ORDER_PRICE_CHANGED');
   }
   var payment=catalog.payments.filter(function(p){return p.id===raw.paymentId && p.available;})[0];
   if(!payment)throw new Error('Selecciona un medio de pago disponible.');
@@ -2239,7 +2260,7 @@ function dpPriceStaffOrder_(raw,catalog) {
 }
 
 function dpCreateOrder_(raw,staffUser,clientSignals) {
-  if(!raw || !/^[a-f0-9-]{36}$/i.test(String(raw.requestId||'')))dpRejectOrder_('Identificador de pedido inválido.');
+  if(!raw || !/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(String(raw.requestId||'')))dpRejectOrder_('Identificador de pedido inválido.');
   var customerName=dpText_(raw.customerName,80),phone=dpText_(raw.phone,25);
   if(!staffUser&&customerName.length<2)dpRejectOrder_('Escribe un nombre de al menos dos caracteres.');
   if(!staffUser&&(!/^[\d\s]{10,25}$/.test(phone)||phone.replace(/\D/g,'').length!==10))dpRejectOrder_('El teléfono debe tener exactamente 10 dígitos. Puedes separarlos con espacios.');
@@ -2259,8 +2280,9 @@ function dpCreateOrder_(raw,staffUser,clientSignals) {
     }
     if(staffUser&&customerName.length<2)dpRejectOrder_('Escribe el nombre del cliente (mínimo 2 caracteres).');
     // Authoritative prices and availability, including direct edits to Sheets.
-    var priced;
-    try{priced=staffUser?dpPriceStaffOrder_(raw,dpStaffOrderCatalog_(raw.items)):dpPriceOrder_(raw,dpCatalog_(true));}catch(error){error.retryable=false;error.code='ORDER_VALIDATION';throw error;}
+    var catalog=staffUser?dpStaffOrderCatalog_(raw.items):dpCatalog_(true),priced;
+    try{priced=staffUser?dpPriceStaffOrder_(raw,catalog):dpPriceOrder_(raw,catalog);}
+    catch(error){dpRejectOrder_(error.message,error.code);}
     var now=new Date().toISOString(),properties=PropertiesService.getScriptProperties();
     var sequence=Math.max(Number(properties.getProperty('DP_NEXT_ORDER')||1),metadata.reduce(function(max,row){return Math.max(max,(Number(row[2])||0)+1);},1));
     var active=metadata.filter(function(row){return ['nueva','atendiendo','lista'].indexOf(String(row[5]))>=0;});
