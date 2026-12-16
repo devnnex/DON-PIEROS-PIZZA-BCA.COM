@@ -10831,7 +10831,6 @@ const App = (() => {
             toast("Un cobro guardado necesita revisión; se conserva para reintentar sin duplicarlo.", "error", "checkout-recovery-pending");
             continue;
           }
-          toast("Se recuperó el cobro pendiente de " + intent.invoice.number + ".", "ok", "checkout-recovered:" + intent.session.id);
         }
         if (intents.length) { renderAdminLive(); void flushAppsScriptOutbox(); }
         return true;

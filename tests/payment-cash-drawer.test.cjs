@@ -122,3 +122,19 @@ test('cuentas independientes se pueden confirmar mientras otra espera, sin mezcl
  assert.equal(invoices[1].reference,'SEGUNDA');assert.equal(invoices[1].remainingPaid,200);assert.equal(invoices[1].changeDue,100);
  assert.equal(dialogCloses.includes('third-open'),false);assert.equal(state.checkoutAccounts.size,0);assert.equal(state.paymentProcessing,false);
 });
+test('recuperar muchos cobros en segundo plano actualiza caja una vez y no genera avisos de éxito',async()=>{
+ const intents=Array.from({length:25},(_,i)=>({session:{id:String(i)},invoice:{number:i+1}}));
+ const notices=[],processed=[];
+ let renders=0,flushes=0;
+ const context=vm.createContext({
+  state:{currentUser:{}},checkoutRecoveryBusy:false,checkoutSubmissionBusy:false,isManager:()=>true,
+  queueCheckoutWork:work=>work(),hydrateDurableKey:async()=>{},CHECKOUT_INTENTS_KEY:'pending',
+  readLocalJson:()=>intents,finishCheckoutIntent:async intent=>{processed.push(intent.session.id);return true;},
+  renderAdminLive:()=>renders++,flushAppsScriptOutbox:()=>flushes++,scheduleWebCheckoutRecovery(){},
+  toast:message=>notices.push(message)
+ });
+ const recover=vm.runInContext(section('recoverPendingCheckouts','queueCheckoutWork')+';recoverPendingCheckouts',context);
+ assert.equal(await recover(),true);
+ assert.deepEqual(processed,intents.map(intent=>intent.session.id));
+ assert.equal(renders,1);assert.equal(flushes,1);assert.equal(notices.length,0);
+});
