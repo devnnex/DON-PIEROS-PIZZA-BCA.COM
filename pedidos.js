@@ -23,7 +23,8 @@
   const localToppings = [];
   const localProducts = [];
   let products = [], toppingCatalog = [], paymentMethods = [], neighborhoods = [], categories = ["Todo el menú"];
-  const cartKey = 'don-pieros-cart-v2';
+  const mesaId=window.parent!==window && new URLSearchParams(location.search).get('mesa');
+  const cartKey = mesaId?'mesa-cart-'+mesaId:'don-pieros-cart-v2';
   const pendingOrderKey = 'don_pieros_pending_order_v1';
   let pendingOrderInMemory = null;
   const state = {
@@ -551,9 +552,13 @@
     if (!state.cart.length) { root.innerHTML = '<div class="cart-empty"><i>♢</i><h3>Tu pedido está vacío</h3><p>Explora el menú y agrega algo delicioso.</p><button id="explore-menu">Explorar el menú</button></div>'; action.innerHTML = ''; return; }
     const issues = cartAvailabilityIssues();
     root.innerHTML = `<div class="cart-items">${state.cart.map(item => { const product = productById(item.productId) || item.productSnapshot; const issue = issues.find(entry => entry.item.key === item.key); return `<article class="cart-item ${issue ? 'is-unavailable' : ''}"><div class="cart-thumb"><img src="${escapeHtml(fast.imageUrl(product.image))}" alt="${escapeHtml(product.name)}">${issue ? '<span>Agotado</span>' : ''}</div><div class="cart-info"><div class="cart-name"><strong>${escapeHtml(product.name)}</strong><button class="delete" data-delete="${escapeHtml(item.key)}" aria-label="Eliminar ${escapeHtml(product.name)}">×</button></div>${issue ? `<div class="cart-availability">${issue.reasons.map(reason => escapeHtml(reason)).join(' ')}</div>` : `<p>${escapeHtml(optionLabel(item))}</p>`}<button class="edit" data-edit="${escapeHtml(item.key)}">✎ Editar</button><div class="cart-line">${quantityMarkup(item.quantity,item.key)}<strong>${money(item.unitPrice * item.quantity)}</strong></div></div></article>`; }).join('')}</div><button class="continue" id="continue-shopping">＋ Seguir agregando</button><div class="summary"><div><span>Subtotal</span><span>${money(subtotal())}</span></div>${packagingFee()?`<div class="summary-packaging"><span>Cajas para llevar</span><span>${money(packagingFee())}</span></div>`:''}<div class="total"><strong>Total</strong><strong>${money(subtotal()+packagingFee())}</strong></div></div>`;
-    action.innerHTML = `<button id="go-checkout" ${issues.length ? 'disabled' : ''}>${issues.length ? 'Revisa lo agotado' : `Continuar · ${money(subtotal()+packagingFee())}`}</button>`;
+    action.innerHTML = `<button id="go-checkout" ${issues.length ? 'disabled' : ''}>${issues.length ? 'Revisa lo agotado' : mesaId ? 'Revisar en el chat de la mesa' : `Continuar · ${money(subtotal()+packagingFee())}`}</button>`;
   }
 
+  if(mesaId)window.addEventListener('message',event=>{
+    if(event.origin!==location.origin||event.source!==window.parent||event.data?.type!=='mesa-cart-accepted')return;
+    state.cart=[];saveCart();hideOverlay('cart');
+  });
   function openCart() { state.checkoutError = ''; state.cartStep = readPendingOrder() ? 'recovery' : 'cart'; renderCart(); showOverlay('cart'); }
   function showOverlay(name) { $(`#${name}-overlay`).hidden = false; document.body.classList.add('modal-open'); }
   function hideOverlay(name) { if(name==='cart')clearTimeout(state.redirectTimer); $(`#${name}-overlay`).hidden = true; if (!$$('.overlay:not([hidden])').length) document.body.classList.remove('modal-open'); }
@@ -618,6 +623,7 @@
     try { return JSON.parse(window[storage].getItem(key) || 'null'); } catch (_) { return null; }
   }
   function readPendingOrder() {
+    if(mesaId)return null;
     return [pendingOrderInMemory, readStoredValue('sessionStorage',pendingOrderKey), readStoredValue('localStorage',pendingOrderKey)]
       .find(pending => pending?.order?.requestId);
   }
@@ -798,7 +804,16 @@
     }
     updateCheckoutValidation();
   });
-  $('#cart-action').addEventListener('click', event => { if (event.target.closest('#go-checkout')) { state.cartStep = 'checkout'; renderCart(); } if (event.target.closest('#confirm-order')) void confirmOrder(); });
+  $('#cart-action').addEventListener('click', event => { if (event.target.closest('#go-checkout')) {
+      if(mesaId){
+        const text='Pedido para la mesa: '+state.cart.map(item=>[
+          item.quantity+' × '+(productById(item.productId)||item.productSnapshot).name,
+          ...Object.values(item.selectionLabels||{}).flat()
+        ].join(', ')).join(' · ');
+        window.parent.postMessage({type:'mesa-cart',id:mesaId,text},location.origin);
+        return;
+      }
+      state.cartStep = 'checkout'; renderCart(); } if (event.target.closest('#confirm-order')) void confirmOrder(); });
   $('#cart-content').addEventListener('change', event => {
     if (event.target.name === 'receiptFile') void selectReceipt(event.target.files?.[0]);
     if (event.target.id === 'neighborhood-picker') chooseNeighborhood(event.target.value);

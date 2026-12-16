@@ -181,3 +181,20 @@ test('la carta inicial contiene los 52 productos, tamaños y dos mitades repetib
  h.save('products',{...p,price:44000,available:false});h.context.CARGAR_MENU_INICIAL_DON_PIEROS();
  const refreshed=h.call('dp_admin_catalog');assert.equal(refreshed.products.length,52);assert.equal(refreshed.products.find(row=>row.id===p.id).price,44000);assert.equal(refreshed.products.find(row=>row.id===p.id).available,false);
 });
+
+test('tarifas independientes por barrio, incluso con ID anterior y valor cero',()=>{
+ const h=harness(),product=h.product();
+ h.sheets.get('Barrios_Web').appendRow(['legacy-galan','Galán',3000,true,0,1]);
+ const rows=()=>h.call('dp_get_catalog',{},'').neighborhoods.filter(n=>n.delivery_sector===1);
+ const galan=rows().find(n=>n.name==='Galán'),other=rows().find(n=>n.id!==galan.id);
+ const payload={id:galan.id,version:galan.version,fee:7300};
+ for(const token of ['','waiter','limited'])assert.equal(h.call('dp_save_neighborhood_rate',payload,token).ok,false);
+ assert.equal(h.call('dp_save_neighborhood_rate',payload).ok,true);
+ assert.equal(h.call('dp_save_neighborhood_rate',payload).ok,false);
+ assert.equal(rows().find(n=>n.id===other.id).delivery_fee,6000);
+ const delivery={fulfillment:'delivery',address:'Calle 5 #20-10',neighborhoodId:galan.id,deliveryFee:7300};
+ assert.equal(h.call('createOrder',{order:h.order(product,{...delivery,deliveryFee:6000})}).ok,false);
+ assert.equal(h.call('createOrder',{order:h.order(product,delivery)}).deliveryFee,7300);
+ assert.equal(h.call('dp_save_neighborhood_rate',{...payload,version:1,fee:0}).ok,true);
+ assert.equal(rows().find(n=>n.id===galan.id).delivery_fee,0);
+});

@@ -110,7 +110,7 @@ test('Menú online muestra la copia al abrir; el diseño nuevo afecta solamente 
   await held.shift().fulfill({json:{...catalog,deliverySectors:[
    {id:1,fee:6000,version:0},{id:2,fee:6000,version:0}
   ],neighborhoods:[
-   {id:'galan',name:'Galán',delivery_fee:6000,delivery_sector:1,available:true},
+   {id:'galan',version:0,name:'Galán',delivery_fee:6000,delivery_sector:1,available:true},
    {id:'arenal',name:'Arenal',delivery_fee:6000,delivery_sector:2,available:true}
   ]}});
   await page.waitForFunction(()=>document.querySelector('#dp-menu-status').textContent.startsWith('Menú actualizado'));
@@ -122,11 +122,11 @@ test('Menú online muestra la copia al abrir; el diseño nuevo afecta solamente 
   await firstSector.getByRole('button',{name:'Guardar tarifa'}).click();
   await page.waitForFunction(()=>document.querySelector('#dp-menu-status').textContent==='Guardando tarifa…');
   const save=held.shift();
-  assert.deepEqual(save.request().postDataJSON().payload,{sectorId:1,version:0,fee:6500});
-  await save.fulfill({json:{ok:true,sector:{id:1,fee:6500,version:1}}});
-  await page.getByText('Tarifa guardada para el sector 1.').waitFor();
-  assert.match(await firstSector.locator('h3').textContent(),/6[.,]500/);
-  assert.match(await page.locator('.dp-sector').nth(1).locator('h3').textContent(),/6[.,]000/);
+  assert.deepEqual(save.request().postDataJSON().payload,{id:'galan',version:0,fee:6500});
+  await save.fulfill({json:{ok:true,item:{id:'galan',delivery_fee:6500,version:1}}});
+  await page.getByText('Tarifa guardada para Galán.').waitFor();
+  assert.equal(await firstSector.locator('input').inputValue(),'6500');
+  assert.equal(await page.locator('.dp-sector').nth(1).locator('input').inputValue(),'6000');
   await page.locator('#dp-neighborhood-query').fill('galan');
   assert.equal(await page.locator('.dp-sector').count(),1);
   assert.equal(await page.locator('#dp-neighborhood-count').textContent(),'1 barrio');
@@ -146,5 +146,30 @@ test('Menú online muestra la copia al abrir; el diseño nuevo afecta solamente 
   const actionColors=await page.locator('.dp-neighborhood-card footer button').evaluateAll(buttons=>buttons.map(button=>getComputedStyle(button).backgroundColor));
   assert.equal(new Set(actionColors).size,2);
   await context.close();
+ });}finally{await browser.close();}
+});
+test('mesa QR: el menú comparte la selección con el chat y conserva el carrito web',async()=>{
+ const browser=await chromium.launch({headless:true,executablePath:process.env.CHROME_PATH||'C:/Program Files/Google/Chrome/Application/chrome.exe'});
+ try{await serverFor(async base=>{
+  const context=await browser.newContext({viewport:{width:390,height:844},serviceWorkers:'block'}),page=await context.newPage();
+  page.setDefaultTimeout(8000);
+  await context.route('https://**/*',route=>route.request().url().startsWith('https://script.google.com/')?route.fulfill({json:catalog}):route.abort());
+  await page.route('**/app.js?*',route=>route.fulfill({contentType:'application/javascript',body:read('app.js')
+    .replace('  return { init };','  return { init, state, bindClient };')
+    .replace('document.addEventListener("DOMContentLoaded", App.init);','App.state.currentTable={id:"qr1",table_number:7};App.bindClient();')}));
+  await page.goto(base+'/mesa.html?table=7');
+  await page.evaluate(()=>localStorage.setItem('don-pieros-cart-v2','[]'));
+  await page.locator('#tableMenuButton').click();
+  const frame=page.frameLocator('#tableMenu iframe');
+  await frame.locator('#welcome-close').click();
+  const product=catalog.products.find(item=>item.available&&item.category==='Bebidas'&&!(item.modifiers||[]).length);
+  await frame.locator('[data-add="'+product.id+'"]').click();
+  await frame.locator('#add-product').click();
+  await frame.locator('#nav-cart').click();
+  await frame.locator('#go-checkout').click();
+  await page.locator('#tableMenu').waitFor({state:'hidden'});
+  assert.ok((await page.locator('#assistantInput').inputValue()).includes(product.name));
+  assert.equal(await page.evaluate(()=>localStorage.getItem('don-pieros-cart-v2')),'[]');
+  assert.equal(new URL(page.url()).search,'?table=7');
  });}finally{await browser.close();}
 });

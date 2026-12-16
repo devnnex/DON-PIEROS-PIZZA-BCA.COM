@@ -1,11 +1,11 @@
 # Apps Script de Don Pieros Pizza
 
-## Publicar la versión 3.25.0 en la implementación actual
+## Publicar la versión 3.26.0 en la implementación actual
 
 1. Abre el proyecto de Apps Script que sirve la URL `/exec` de [config.js](../config.js). En **Implementar → Administrar implementaciones**, anota la versión activa por si necesitas volver a seleccionarla.
 2. En el editor, reemplaza el contenido completo de `Code.gs` por el de [esta versión](Code.gs) y guarda.
 3. Vuelve a **Implementar → Administrar implementaciones**, selecciona la implementación activa, pulsa **Editar**, elige **Nueva versión** y pulsa **Implementar**. Conserva la URL `/exec`, la cuenta de ejecución y el acceso de los clientes. La configuración sigue apuntando a la misma hoja y al mismo proyecto de Supabase. La ruta de actualización usa las comprobaciones de estructura existentes y no requiere SQL.
-4. Abre la misma URL `/exec` y verifica que devuelva `"ok":true` y `"version":"3.25.0-donpieros"`. En la carta v106, comprueba que una combinada Mediana muestre $65.000 con dos sabores sencillos o $70.000 con uno especial, antes de sumar la caja o el domicilio. Coordina con caja cualquier pedido de verificación en producción.
+4. Abre la misma URL `/exec` y verifica que devuelva `"ok":true` y `"version":"3.26.0-donpieros"`. En Barrios, verifica que cada barrio tenga su propio campo de tarifa. En la carta v107, comprueba que una combinada Mediana muestre $65.000 con dos sabores sencillos o $70.000 con uno especial, antes de sumar la caja o el domicilio. Coordina con caja cualquier pedido de verificación en producción.
 
 La carta usa las tarifas que acepta la versión de Apps Script que le entrega el catálogo. Con 3.22 usa los importes por tamaño de la hoja. Con 3.25 activa las tarifas de combinadas por sabores. Si el importe cambia mientras un cliente está confirmando, la carta conserva sus datos y le muestra el total actualizado para que confirme.
 

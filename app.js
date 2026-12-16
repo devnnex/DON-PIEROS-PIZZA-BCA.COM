@@ -2233,7 +2233,7 @@ const App = (() => {
       .filter((session) => isLocalWalkInSession(session) && session.status === "open");
     try {
       localStorage.setItem(WALK_IN_DRAFTS_STORAGE_KEY, JSON.stringify(drafts));
-      if (state.authToken && isManager()) drafts.filter(session=>!session.web_order_id).forEach(session=>individualSync()?.queue(session));
+      if (state.authToken && isManager()) drafts.filter(session=>!session.web_order_id && state.optimisticSessionStates.get(session.id)?.session===session).forEach(session=>individualSync()?.queue(session));
       return true;
     } catch (error) {
       toast("No se pudo conservar el borrador de la venta individual en este equipo.", "error", "walk-in-storage-failed");
@@ -4315,6 +4315,25 @@ const App = (() => {
   };
 
   const bindClient = () => {
+    const menu=$('#tableMenu'),frame=menu?.querySelector('iframe');
+    $('#tableMenuButton')?.addEventListener('click',()=>{
+      if(!state.currentTable)return toast('Selecciona tu mesa primero.','error');
+      const url=new URL('index.html',location.href);
+      url.searchParams.set('mesa',state.currentTable.id);
+      url.searchParams.set('table',state.currentTable.table_number);
+      if(frame.src!==url.href)frame.src=url.href;
+      menu.showModal();
+    });
+    if(frame)window.addEventListener('message',event=>{
+      const data=event.data;
+      if(event.origin!==location.origin||event.source!==frame.contentWindow||!menu.open||
+         data?.type!=='mesa-cart'||data.id!==String(state.currentTable?.id)||typeof data.text!=='string')return;
+      const input=$('#assistantInput');
+      if(input.disabled||state.business?.client_menu_enabled===false)return toast('Solicita ayuda al mesero.','error');
+      input.value=[input.value.trim(),data.text].filter(Boolean).join(' · ');
+      menu.close();input.focus();input.scrollIntoView({block:'center'});
+      frame.contentWindow.postMessage({type:'mesa-cart-accepted'},location.origin);
+    });
     document.addEventListener("click", async (event) => {
       if (event.target.closest("[data-focus-chat]")) {
         $(".assistant-panel")?.scrollIntoView({ block: "center", behavior: "auto" });
@@ -6812,11 +6831,11 @@ const App = (() => {
   const CLIENT_ACTION_FIELDS = { waiter: "client_waiter_enabled", bill: "client_bill_enabled", menu: "client_menu_enabled", chat: "client_chat_enabled" };
   const syncClientActions = () => {
     if (!state.pizzeriaService) return;
-    const actions = { waiter: $('[data-request="waiter"]'), bill: $('[data-request="bill"]'), menu: $("#openMenuCards"), chat: $("#focusTableChat") };
+    const actions = { waiter: $('[data-request="waiter"]'), bill: $('[data-request="bill"]'), menu: $("#openMenuCards"), catalog: $("#tableMenuButton"), chat: $("#focusTableChat") };
     let visible = 0;
     Object.entries(actions).forEach(([key, button]) => {
       if (!button) return;
-      button.hidden = state.business?.[CLIENT_ACTION_FIELDS[key]] === false;
+      button.hidden = state.business?.[CLIENT_ACTION_FIELDS[key==="catalog"?"menu":key]] === false;
       if (!button.hidden) visible++;
     });
     const shortcuts = $(".quick-actions");
@@ -6825,7 +6844,7 @@ const App = (() => {
     const input = $("#assistantInput"), panel = $(".assistant-panel");
     if (panel) panel.closest(".client-section").hidden = !chatEnabled;
     if (input) { if (!chatEnabled && document.activeElement === input) input.blur(); input.disabled = !chatEnabled; }
-    if (state.business?.client_menu_enabled === false) $("#menuCardsViewer")?.close();
+    if (state.business?.client_menu_enabled === false) { $("#menuCardsViewer")?.close(); $("#tableMenu")?.close(); }
   };
   const saveClientActionVisibility = async (input) => {
     const field = input.name;
@@ -10064,7 +10083,15 @@ const App = (() => {
       const closedAt = checkout?.closedAt || new Date().toISOString();
       if(!session.web_order_id){
         try{const sync=individualSync();if(!sync)throw Error('Actualiza la página para confirmar el cobro compartido.');await sync.close(session,checkout?.operationId||uid());}
-        catch(error){toast(error.message,'error','individual-close');return null;}
+        catch(error){
+          if(error.checkoutConflict && checkout?.operationId){
+            const pending=readLocalJson(CHECKOUT_INTENTS_KEY,{})[id];
+            if(pending && (pending.invoice.checkoutId||pending.invoice.id)===checkout.operationId)
+              await saveCheckoutIntent(pending.invoice,pending.session,pending.paid,'review');
+            toast(error.message+' El cobro queda pendiente de revisión.','error','individual-close');
+          }else toast(error.message,'error','individual-close');
+          return null;
+        }
       }
       const saved = {
         ...session,
@@ -10748,6 +10775,7 @@ const App = (() => {
     if (intent.stage !== "closed") {
       const current = state.sessions.find(row => row.id === session.id);
       if (current && (sessionPaid(current) !== paid || sessionTotals(current).total !== sessionTotals(session).total)) {
+        if(isLocalWalkInSession(session)&&!session.web_order_id)await saveCheckoutIntent(invoice,session,paid,'review');
         toast("La cuenta cambió durante el cobro. El intento sigue protegido para revisión.", "error", "checkout-changed");
         return false;
       }
@@ -10780,9 +10808,11 @@ const App = (() => {
             try { await finishCheckoutIntent(intent); } catch (_) { /* The same durable receipt retries automatically. */ }
             continue;
           }
+          if(intent.stage==='review')continue;
           if (!await finishCheckoutIntent(intent)) {
+            if(readLocalJson(CHECKOUT_INTENTS_KEY,{})[intent.session.id]?.stage==='review')continue;
             toast("Un cobro guardado necesita revisión; se conserva para reintentar sin duplicarlo.", "error", "checkout-recovery-pending");
-            return false;
+            continue;
           }
           toast("Se recuperó el cobro pendiente de " + intent.invoice.number + ".", "ok", "checkout-recovered:" + intent.session.id);
         }
@@ -14317,6 +14347,9 @@ const App = (() => {
       renderIndividualSales();
     },
     finishIndividualSale: async (sessionId,popup) => {
+      if(individualSync()?.getConflict(sessionId)){
+        popup?.close();openPaymentDialog(sessionId);return false;
+      }
       if(!holdIndividualSale(sessionId)){popup?.close();return false;}
       try{
         const sync=individualSync();

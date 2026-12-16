@@ -7,7 +7,7 @@
  */
 
 var APP = {
-  version: "3.25.0-donpieros",
+  version: "3.26.0-donpieros",
   spreadsheetId: "1uzIMd_xhCsICQgdlYcZuEgOfq07XUt9iFCume64LT2E",
   supabaseUrl: "https://bxyvxbutjlvoconfsjub.supabase.co",
   properties: {
@@ -1850,6 +1850,11 @@ function dpDispatch_(request) {
   }
   requireSection_(user,'inventory');
   if (action === 'dp_admin_catalog') return dpCatalog_(true);
+  if (action === 'dp_save_neighborhood_rate') {
+    requireManager_(user);
+    validateOrigin_(request.origin);
+    return dpSaveNeighborhoodRate_(payload,user);
+  }
   if (action === 'dp_save_delivery_sector') {
     requireManager_(user);
     validateOrigin_(request.origin);
@@ -1978,9 +1983,12 @@ function dpIsSectorNeighborhood_(item) {
 function dpDeliveryNeighborhoods_(rows,rates) {
   var byName=Object.create(null),result=[];
   rates.forEach(function(rate){
+    var fees=JSON.parse(PropertiesService.getScriptProperties().getProperty('DP_FEES_'+rate.id)||'{}');
     DP_DELIVERY_SECTORS[rate.id-1][1].split('|').forEach(function(name,index){
       var item={id:'dp-sector-'+rate.id+'-'+(index+1),name:name,delivery_fee:rate.fee,
         available:true,sort_order:rate.id*100+index,version:rate.version,delivery_sector:rate.id};
+      var override=fees[dpDeliveryKey_(item.name)];
+      if(override){item.delivery_fee=override.fee;item.version=override.version;}
       byName[dpDeliveryKey_(name)]=item;
       result.push(item);
     });
@@ -1992,6 +2000,23 @@ function dpDeliveryNeighborhoods_(rows,rates) {
   });
   result.forEach(function(item){delete item.legacy;});
   return result;
+}
+
+function dpSaveNeighborhoodRate_(payload,user) {
+  if(!Number.isInteger(payload.fee)||payload.fee<0||payload.fee>100000000)throw new Error('Tarifa inválida.');
+  return dpWithLock_(function(){
+    var item=dpDeliveryNeighborhoods_(dpRows_('neighborhoods'),dpDeliveryRates_()).find(function(row){return row.id===payload.id&&row.delivery_sector;});
+    if(!item||item.version!==payload.version)throw new Error('El barrio cambió. Actualiza antes de guardar.');
+    var props=PropertiesService.getScriptProperties(),key='DP_FEES_'+item.delivery_sector;
+    var fees=JSON.parse(props.getProperty(key)||'{}');
+    item.delivery_fee=payload.fee;
+    item.version++;
+    fees[dpDeliveryKey_(item.name)]={fee:item.delivery_fee,version:item.version};
+    props.setProperty(key,JSON.stringify(fees));
+    dpInvalidateCatalog_();
+    appendAudit_('WEB_NEIGHBORHOOD_RATE',item.id,user.full_name,'OK',item.name+' '+item.delivery_fee);
+    return {ok:true,item:item};
+  });
 }
 
 function dpSaveDeliverySector_(payload,user) {
@@ -2044,7 +2069,7 @@ function dpSaveCatalog_(payload,user) {
     var sheet=getSpreadsheet_().getSheetByName(definition.name),values=sheet.getDataRange().getValues();
     var item=payload.item || {}, rows=dpObjects_(key,values.slice(1)), old=rows.filter(function(row){return row.id===item.id;})[0];
     if(key==='neighborhoods'&&(dpIsSectorNeighborhood_(item)||old&&dpIsSectorNeighborhood_(old)))
-      throw new Error('Edita la tarifa desde el sector del barrio.');
+      throw new Error('Edita la tarifa en la ficha del barrio.');
     if(!old&&Number(item.version)>0)throw new Error('Este registro fue eliminado. Actualiza el menú.');
     if(old && Number(item.version)!==old.version)throw new Error('Otra persona editó este registro. Actualiza antes de guardar.');
     var saved={id:old ? old.id : /^[a-f0-9-]{36}$/i.test(String(item.id||'')) ? item.id : Utilities.getUuid(),name:dpText_(item.name,120),available:item.available!==false,sort_order:Number(item.sort_order)||0,version:(old ? old.version : 0)+1};

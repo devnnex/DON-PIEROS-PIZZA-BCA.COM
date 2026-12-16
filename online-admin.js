@@ -176,7 +176,7 @@
     if(location.hash==='#barrios'&&canMenu())selectCatalogKind('neighborhoods');
     $('#dp-item-form').onsubmit=saveItem;
     $('#dp-catalog-list').addEventListener('submit',event=>{
-      if(!event.target.matches('[data-dp-sector-rate]'))return;
+      if(!event.target.matches('[data-dp-neighborhood-rate]'))return;
       event.preventDefault();
       void saveDeliveryRate(event.target);
     });
@@ -613,29 +613,26 @@
   function renderDeliverySectors(rows,sectors) {
     return `<div class="dp-sector-grid">${sectors.map(sector=>`
       <section class="dp-sector">
-        <h3>Sector ${esc(sector.id)} <span>${money(sector.fee)}</span></h3>
-        <ul>${rows.filter(item=>item.delivery_sector===sector.id).map(item=>`<li class="dp-sector-neighborhood"><span>${esc(item.name)}</span><strong class="dp-neighborhood-price">${money(item.delivery_fee)}</strong>${neighborhoodBadge(item)}</li>`).join('')}</ul>
-        <form data-dp-sector-rate="${esc(sector.id)}">
-          <label>Tarifa del sector (COP)<input name="fee" type="number" inputmode="numeric" min="0" max="100000000" step="1" value="${esc(sector.fee)}" required></label>
-          <button type="submit" class="ghost">Guardar tarifa</button>
-        </form>
+        <h3>Sector ${esc(sector.id)}</h3>
+        ${rows.filter(item=>item.delivery_sector===sector.id).map(item=>`
+          <form data-dp-neighborhood-rate="${esc(item.id)}">
+            <label>${esc(item.name)} · COP<input name="fee" type="number" inputmode="numeric" min="0" max="100000000" step="1" value="${esc(item.delivery_fee)}" required></label>
+            <button type="submit" class="ghost">Guardar tarifa</button>
+          </form>`).join('')}
       </section>`).join('')}</div>`;
   }
   async function saveDeliveryRate(form) {
-    const sector=catalog?.deliverySectors?.find(item=>item.id===Number(form.dataset.dpSectorRate));
+    const barrio=catalog?.neighborhoods?.find(item=>item.id===form.dataset.dpNeighborhoodRate);
     const button=form.querySelector('button');
-    if(!sector||button.disabled)return;
+    if(!barrio||button.disabled)return;
     button.disabled=true;
     $('#dp-menu-status').textContent='Guardando tarifa…';
     try{
-      const result=await request('dp_save_delivery_sector',{sectorId:sector.id,version:sector.version,fee:form.elements.fee.valueAsNumber});
+      const result=await request('dp_save_neighborhood_rate',{id:barrio.id,version:barrio.version,fee:form.elements.fee.valueAsNumber});
       catalogEpoch++;
-      catalog.deliverySectors=catalog.deliverySectors.map(item=>item.id===sector.id?result.sector:item);
-      catalog.neighborhoods=catalog.neighborhoods.map(item=>item.delivery_sector===sector.id?
-        {...item,delivery_fee:result.sector.fee,version:result.sector.version}:item);
+      Object.assign(barrio,result.item);
       window.DonPierosPerformance?.write('admin-catalog:'+api().getUser()?.id,catalog,'local');
-      renderCatalog();
-      $('#dp-menu-status').textContent='Tarifa guardada para el sector '+sector.id+'.';
+      $('#dp-menu-status').textContent='Tarifa guardada para '+barrio.name+'.';
       signal('catalog-changed');
     }catch(error){
       $('#dp-menu-status').textContent=friendly(error);

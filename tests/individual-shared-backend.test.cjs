@@ -76,3 +76,25 @@ test('una consulta de recepción no descarta la venta nueva mientras se seleccio
  assert.equal(client.reconcile([],[sale])[0].id,sale.id);assert.equal(client.hasPending(sale.id),false);
  assert.equal(h.read().individualSales.length,0,'Un borrador vacío no consume escrituras en el backend.');
 });
+test('una lectura durante el guardado no comparte objetos mutables con la cola',async()=>{
+ const h=setup(),sale=session();
+ const a=sync.create({storage:h.storage,key:'race',rpc:async(name,payload)=>({data:h.h.call(name,structuredClone(payload))})});
+ a.queue(sale);const first=a.flush();
+ const [draft]=a.reconcile([], [sale]);
+ draft.session_items.push({...draft.session_items[0],id:crypto.randomUUID()});
+ draft.payer_name='Maria';
+ a.queue(draft);await first;await a.flush();
+ const saved=h.read().individualSales[0].session;
+ assert.equal(saved.session_items.length,2);
+ assert.equal(saved.payer_name,'Maria');
+});
+test('un conflicto se conserva tras recargar sin repetir avisos ni bloquear otra venta',async()=>{
+ const h=setup(),sale=session(),other=session(),messages=[];
+ const make=()=>sync.create({storage:h.storage,key:'conflict',notify:m=>messages.push(m),rpc:async(name,payload)=>({data:h.h.call(name,payload)})});
+ const client=make();client.queue(sale);h.save(sale);
+ await assert.rejects(client.flush());
+ const restored=make();restored.queue(other);await restored.flush();await restored.flush();
+ assert.equal(messages.length,1);
+ assert.equal(restored.getConflict(sale.id).status,'open');
+ assert.equal(h.read().individualSales.length,2);
+});

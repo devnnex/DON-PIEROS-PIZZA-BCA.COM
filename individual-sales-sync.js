@@ -13,6 +13,10 @@
     function queue(session,kind='save'){
       if(session.web_order_id||(!session.session_items?.length&&kind==='save'))return;
       const current=pending[session.id];
+      if(conflicts.has(session.id)){
+        if(current && kind==='save'){current.session=copy(session);persist();}
+        return;
+      }
       if(kind==='save'&&(current?.kind===kind&&content(current.session)===content(session)||!current&&confirmed.get(session.id)===content(session)))return;
       // Keep the operation ID across network retries, but give a changed draft its own ID.
       pending[session.id]={session:copy(session),kind,operationId:globalThis.crypto.randomUUID(),version:current?.version??versions.get(session.id)??session.shared_version??0};
@@ -27,7 +31,7 @@
           const operation=pending[id];
           const {data,error}=await rpc('dp_save_individual_sale',{p_id:id,p_operation_id:operation.operationId,p_version:operation.version,p_action:operation.kind,p_session:operation.session});
           if(error)throw Error(error.message||String(error));
-          if(!data?.ok){if(data?.conflict){operation.conflict=data.current||{};conflicts.set(id,operation.conflict);persist();}throw Error(data?.error||'La comanda cambió en otro equipo.');}
+          if(!data?.ok){if(data?.conflict){pending[id].conflict=data.current||{};conflicts.set(id,pending[id].conflict);persist();}throw Error(data?.error||'La comanda cambió en otro equipo.');}
           versions.set(id,data.version);
           latest.set(id,{...data,id,session:operation.session,at:Date.now()});
           if(pending[id]===operation){delete pending[id];if(operation.kind==='save')confirmed.set(id,content({...operation.session,individual_number:data.number}));}
@@ -40,7 +44,7 @@
     }
     async function flush(id){
       if(!canSync())throw Error('Se necesita conexión para confirmar la comanda compartida.');
-      try{if(id)await send(id);else await Promise.all(Object.keys(pending).map(send));}
+      try{if(id)await send(id);else await Promise.all(Object.keys(pending).filter(id=>!conflicts.has(id)).map(send));}
       catch(error){notify?.(error.message);if(Object.keys(pending).some(id=>!conflicts.has(id)))schedule(5000);throw error;}
     }
     function reconcile(entries,local=[],{readStartedAt=0}={}){
@@ -51,7 +55,7 @@
         versions.set(entry.id,entry.version);
         latest.set(entry.id,entry);
         if(entry.status==='open'){
-          const session={...entry.session,id:entry.id,individual_number:entry.number,shared_version:entry.version,local_only:true};
+          const session={...copy(entry.session),id:entry.id,individual_number:entry.number,shared_version:entry.version,local_only:true};
           confirmed.set(entry.id,content(session));rows.set(entry.id,session);
         }
       }
@@ -63,14 +67,16 @@
         if(!remote.has(session.id)&&!session.shared_version&&!pending[session.id])queue(session);
       }
       for(const [id,operation] of Object.entries(pending)){
-        if(operation.kind==='save')rows.set(id,operation.session);else rows.delete(id);
+        if(operation.kind==='save')rows.set(id,copy(operation.session));else rows.delete(id);
       }
       schedule();return [...rows.values()];
     }
     async function close(session,operationId){
-      await flush(session.id);
-      if(confirmed.has(session.id)&&confirmed.get(session.id)!==content(session))throw Error('La comanda cambió. Ábrela de nuevo antes de cobrar.');
+      try{await flush(session.id);}
+      catch(error){if(conflicts.has(session.id))error.checkoutConflict=true;throw error;}
+      if(confirmed.has(session.id)&&confirmed.get(session.id)!==content(session))throw Object.assign(Error('La comanda cambió. Ábrela de nuevo antes de cobrar.'),{checkoutConflict:true});
       const {data,error}=await rpc('dp_save_individual_sale',{p_id:session.id,p_operation_id:operationId,p_version:versions.get(session.id)??session.shared_version??0,p_action:'close',p_session:session});
+      if(data?.conflict)throw Object.assign(Error(data.error),{checkoutConflict:true});
       if(error||!data?.ok)throw Error(error?.message||data?.error||'No se pudo confirmar el cobro compartido.');
       versions.set(session.id,data.version);latest.set(session.id,{...data,id:session.id,session,at:Date.now()});changed?.(session.id,data,session);return data;
     }
