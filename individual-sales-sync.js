@@ -29,8 +29,13 @@
       const job=(async()=>{
         while(pending[id]){
           const operation=pending[id];
-          const {data,error}=await rpc('dp_save_individual_sale',{p_id:id,p_operation_id:operation.operationId,p_version:operation.version,p_action:operation.kind,p_session:operation.session});
+          let {data,error}=await rpc('dp_save_individual_sale',{p_id:id,p_operation_id:operation.operationId,p_version:operation.version,p_action:operation.kind,p_session:operation.session});
           if(error)throw Error(error.message||String(error));
+          // Another tab can confirm the same draft while our request is in flight.
+          if(data?.conflict&&operation.kind==='save'&&data.current?.status==='open'&&
+             comparable(data.current.session)===comparable(operation.session)){
+            data={ok:true,status:'open',number:data.current.number,version:data.current.version};
+          }
           if(!data?.ok){if(data?.conflict){pending[id].conflict=data.current||{};conflicts.set(id,pending[id].conflict);persist();}throw Error(data?.error||'La comanda cambió en otro equipo.');}
           versions.set(id,data.version);
           latest.set(id,{...data,id,session:operation.session,at:Date.now()});
@@ -71,14 +76,44 @@
       }
       schedule();return [...rows.values()];
     }
-    async function close(session,operationId){
-      try{await flush(session.id);}
-      catch(error){if(conflicts.has(session.id))error.checkoutConflict=true;throw error;}
-      if(confirmed.has(session.id)&&confirmed.get(session.id)!==content(session))throw Object.assign(Error('La comanda cambió. Ábrela de nuevo antes de cobrar.'),{checkoutConflict:true});
-      const {data,error}=await rpc('dp_save_individual_sale',{p_id:session.id,p_operation_id:operationId,p_version:versions.get(session.id)??session.shared_version??0,p_action:'close',p_session:session});
-      if(data?.conflict)throw Object.assign(Error(data.error),{checkoutConflict:true});
-      if(error||!data?.ok)throw Error(error?.message||data?.error||'No se pudo confirmar el cobro compartido.');
-      versions.set(session.id,data.version);latest.set(session.id,{...data,id:session.id,session,at:Date.now()});changed?.(session.id,data,session);return data;
+    // Ignore transport metadata only. Quantities, options, payments and customer data must match.
+    function comparable(session){
+      const value=copy(session);
+      for(const field of ['shared_version','individual_number','updated_at','local_only'])delete value[field];
+      if(value.restaurant_tables==null)delete value.restaurant_tables;
+      return JSON.stringify(value,(_,item)=>item&&typeof item==='object'&&!Array.isArray(item)
+        ?Object.fromEntries(Object.keys(item).sort().map(key=>[key,item[key]])):item);
+    }
+    async function close(session,operationId,{verifyOnly=false}={}){
+      const id=session.id;
+      if(!canSync())throw Error('Sin conexión para confirmar la venta.');
+      if(!conflicts.has(id)){
+        try{await flush(id);}catch(error){if(!conflicts.has(id))throw error;}
+      }
+      const matches=other=>other&&comparable(other)===comparable(session);
+      const check=verifyOnly||conflicts.has(id)||(confirmed.has(id)&&!matches(JSON.parse(confirmed.get(id))));
+      let version=versions.get(id)??session.shared_version??0;
+      for(let attempt=0;attempt<3;attempt++){
+        // A receipt for this exact operation always wins, even after a lost response.
+        const {data,error}=await rpc('dp_save_individual_sale',{p_id:id,p_operation_id:operationId,p_version:version,
+          p_action:check&&attempt===0?'verify':'close',p_session:session});
+        if(error)throw Error(error.message||String(error));
+        if(data?.conflict){
+          const row=data.current;
+          if(!row)throw Error('No se pudo localizar la comanda compartida.');
+          if(row.status==='open'&&!verifyOnly&&matches(row.session)){
+            version=row.version;continue;
+          }
+          if(conflicts.has(id))resolveConflict(id);
+          const [current]=reconcile([row]);
+          return {superseded:true,status:row.status,session:current};
+        }
+        if(!data?.ok||data.status!=='closed')throw Error(data?.error||'No se pudo confirmar el cobro compartido.');
+        if(conflicts.has(id))resolveConflict(id);
+        versions.set(id,data.version);latest.set(id,{...data,id,session:copy(session),at:Date.now()});
+        changed?.(id,data,session);return data;
+      }
+      throw Error('Actualizando la versión de la venta.');
     }
     function resolveConflict(id){const row=conflicts.get(id);if(!row)return null;delete pending[id];conflicts.delete(id);persist();return row.status==='open'?{...row.session,shared_version:row.version,individual_number:row.number}:null;}
     return {queue,flush,reconcile,close,getConflict:id=>conflicts.get(id),resolveConflict,hasPending:id=>!!pending[id],version:id=>versions.get(id)};

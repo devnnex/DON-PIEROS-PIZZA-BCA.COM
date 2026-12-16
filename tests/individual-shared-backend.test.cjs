@@ -91,10 +91,37 @@ test('una lectura durante el guardado no comparte objetos mutables con la cola',
 test('un conflicto se conserva tras recargar sin repetir avisos ni bloquear otra venta',async()=>{
  const h=setup(),sale=session(),other=session(),messages=[];
  const make=()=>sync.create({storage:h.storage,key:'conflict',notify:m=>messages.push(m),rpc:async(name,payload)=>({data:h.h.call(name,payload)})});
- const client=make();client.queue(sale);h.save(sale);
+ const client=make();client.queue(sale);h.save({...sale,payer_name:'Otro cliente'});
  await assert.rejects(client.flush());
  const restored=make();restored.queue(other);await restored.flush();await restored.flush();
  assert.equal(messages.length,1);
  assert.equal(restored.getConflict(sale.id).status,'open');
  assert.equal(h.read().individualSales.length,2);
+});
+test('cierre automático ante versión atrasada, respuesta perdida y cobro de otro equipo',async()=>{
+ const h=setup(),sale=session(),a=h.make('a'),b=h.make('b');
+ h.save(sale);const [old]=a.reconcile(h.read().individualSales);
+ h.save({...sale,updated_at:new Date().toISOString()},1);
+ const operation=crypto.randomUUID();
+ assert.equal((await a.close(old,operation)).status,'closed');
+ assert.equal((await b.close(old,operation)).status,'closed');
+ const result=await b.close(old,crypto.randomUUID());
+ assert.equal(result.superseded,true);assert.equal(result.status,'closed');
+ assert.equal(h.read().individualSales.length,0);
+});
+test('un cambio real de productos invalida la factura anterior incluso si el precio coincide',async()=>{
+ const h=setup(),sale=session(),a=h.make('a');
+ h.save(sale);const [old]=a.reconcile(h.read().individualSales);
+ sale.session_items[0].item_name='Otro producto';h.save(sale,1);
+ const result=await a.close(old,crypto.randomUUID());
+ assert.equal(result.superseded,true);
+ assert.equal(result.session.session_items[0].item_name,'Otro producto');
+ assert.equal(h.read().individualSales.length,1);
+});
+
+test('dos pestañas confirman el mismo borrador una sola vez',async()=>{
+ const h=setup(),sale=session(),a=h.make('a'),b=h.make('b');
+ a.queue(sale);b.queue(sale);await a.flush();await b.flush();
+ assert.equal(b.hasPending(sale.id),false);
+ assert.equal(h.read().individualSales[0].version,1);
 });

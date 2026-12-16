@@ -31,7 +31,7 @@ const setup=(method,closed=true,device='bridge')=>{
   uid:()=> 'invoice-8',sessionReference:()=> 'M8',sessionLabel:()=> 'Mesa 8',paymentMethodLabel:()=>method,
   applyPaidInventoryLocally:()=>{},applyInvoiceToInventory:invoice=>{state.invoiceHistory.push(invoice);calls.push(invoice);},
   renderAdminLive(){},renderInventory:()=>calls.push('render-inventory'),renderTips:()=>{},printThermalReceipt:()=>calls.push('print')});
- vm.runInContext(section('sessionPayments','abonoRowsHtml')+section('openLocalCashDrawer','getAppsScriptUrl')
+ vm.runInContext(source.slice(source.indexOf('  const isLocalWalkInSession ='),source.indexOf('  function loadWalkInDrafts()'))+section('sessionPayments','abonoRowsHtml')+section('openLocalCashDrawer','getAppsScriptUrl')
   +section('CHECKOUT_INTENTS_KEY','renderConsumptionSelection')+';globalThis.process=processPayment;globalThis.openDrawer=openCashDrawer;',context);
  return {context,calls,form,buttons};
 };

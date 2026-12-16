@@ -2361,7 +2361,7 @@ function dpIndividualSnapshot_(knownRevision,knownIds){
 }
 function dpSaveIndividualSale_(payload,user){
   var id=dpText_(payload.p_id,100),operation=dpText_(payload.p_operation_id,100),action=payload.p_action;
-  if(!/^[a-zA-Z0-9-]{1,100}$/.test(id)||!operation||['save','close','discard'].indexOf(action)<0
+  if(!/^[a-zA-Z0-9-]{1,100}$/.test(id)||!operation||['save','close','discard','verify'].indexOf(action)<0
     ||!Number.isInteger(payload.p_version)||payload.p_version<0)throw new Error('Operación de venta inválida.');
   var session=payload.p_session;
   if(action==='save'){
@@ -2377,7 +2377,7 @@ function dpSaveIndividualSale_(payload,user){
     var row=found?sheet.getRange(found.getRow(),1,1,9).getValues()[0]:null;
     var receipts=row?JSON.parse(row[8]||'[]'):[],previous=receipts.filter(function(receipt){return receipt.id===operation;})[0];
     if(previous){if(previous.actor!==user.id)throw new Error('Operación no autorizada.');return previous.result;}
-    if(row&&(row[2]!=='open'||Number(row[3])!==payload.p_version)||!row&&payload.p_version!==0)
+    if(action==='verify'||row&&(row[2]!=='open'||Number(row[3])!==payload.p_version)||!row&&payload.p_version!==0)
       return {ok:false,conflict:true,retryable:false,error:'Esta venta cambió o ya fue cobrada en otro equipo. Revisa la comanda.',current:row?{id:id,number:Number(row[1]),version:Number(row[3]),status:row[2],session:row[2]==='open'?JSON.parse(row[6]):null}:null};
     var props=PropertiesService.getScriptProperties(),number=row?Number(row[1]):Number(props.getProperty('DP_NEXT_INDIVIDUAL')||1);
     if(!row&&last>1)number=sheet.getRange(2,2,last-1,1).getValues().reduce(function(next,cells){return Math.max(next,(Number(cells[0])||0)+1);},number);

@@ -10073,7 +10073,7 @@ const App = (() => {
   };
 
   const closeSession = async (id, checkout = null) => {
-    const session = state.sessions.find((entry) => entry.id === id) || checkout?.session;
+    const session = checkout?.individualSnapshot || state.sessions.find((entry) => entry.id === id) || checkout?.session;
     if (!session) return null;
     const totals = sessionTotals(session);
     if (checkout && (Number(checkout.totals.total) !== Number(totals.total) || checkout.paid !== sessionPaid(session))) {
@@ -10082,14 +10082,19 @@ const App = (() => {
     if (isLocalWalkInSession(session)) {
       const closedAt = checkout?.closedAt || new Date().toISOString();
       if(!session.web_order_id){
-        try{const sync=individualSync();if(!sync)throw Error('Actualiza la página para confirmar el cobro compartido.');await sync.close(session,checkout?.operationId||uid());}
-        catch(error){
-          if(error.checkoutConflict && checkout?.operationId){
-            const pending=readLocalJson(CHECKOUT_INTENTS_KEY,{})[id];
-            if(pending && (pending.invoice.checkoutId||pending.invoice.id)===checkout.operationId)
-              await saveCheckoutIntent(pending.invoice,pending.session,pending.paid,'review');
-            toast(error.message+' El cobro queda pendiente de revisión.','error','individual-close');
-          }else toast(error.message,'error','individual-close');
+        try{
+          const sync=individualSync();
+          if(!sync)throw Error('Actualiza la página para confirmar el cobro compartido.');
+          const result=await sync.close(session,checkout?.operationId||uid(),{verifyOnly:checkout?.verifyOnly});
+          if(result.superseded){
+            state.sessions=state.sessions.filter(row=>row.id!==id);
+            state.optimisticSessionStates.delete(id);
+            if(result.session)state.sessions.push(result.session);
+            persistWalkInDrafts();renderAdminLive();
+            return result;
+          }
+        }catch(error){
+          if(!checkout)toast(error.message,'error','individual-close');
           return null;
         }
       }
@@ -10675,7 +10680,7 @@ const App = (() => {
   const CHECKOUT_INTENTS_KEY = "donpieros_checkout_intents_v1";
   let webCheckoutRetryTimer = 0, webCheckoutRetryAttempt = 0;
   const scheduleWebCheckoutRecovery = () => {
-    const pending = Object.values(readLocalJson(CHECKOUT_INTENTS_KEY, {})).some(intent => intent.invoice?.webOrderId);
+    const pending = Object.values(readLocalJson(CHECKOUT_INTENTS_KEY, {})).some(intent => intent.invoice?.webOrderId||isLocalWalkInSession(intent.session));
     if (!pending) { clearTimeout(webCheckoutRetryTimer); webCheckoutRetryTimer = 0; webCheckoutRetryAttempt = 0; return; }
     if (webCheckoutRetryTimer || !navigator.onLine || !state.currentUser || !isManager()) return;
     const delay = Math.min(30000, 1500 * 2 ** Math.min(webCheckoutRetryAttempt++, 5));
@@ -10774,12 +10779,25 @@ const App = (() => {
     }
     if (intent.stage !== "closed") {
       const current = state.sessions.find(row => row.id === session.id);
-      if (current && (sessionPaid(current) !== paid || sessionTotals(current).total !== sessionTotals(session).total)) {
-        if(isLocalWalkInSession(session)&&!session.web_order_id)await saveCheckoutIntent(invoice,session,paid,'review');
+      const individual=isLocalWalkInSession(session)&&!session.web_order_id;
+      const changed=current&&(sessionPaid(current)!==paid||sessionTotals(current).total!==sessionTotals(session).total);
+      if (changed&&!individual) {
         toast("La cuenta cambió durante el cobro. El intento sigue protegido para revisión.", "error", "checkout-changed");
         return false;
       }
-      const closed = await closeSession(session.id, { paid, totals: sessionTotals(session), session, closedAt: invoice.createdAt, operationId: invoice.checkoutId || invoice.id });
+      const closed = await closeSession(session.id, { paid, totals: sessionTotals(session), session, closedAt: invoice.createdAt, operationId: invoice.checkoutId || invoice.id,
+        individualSnapshot:individual?session:null,verifyOnly:Boolean(changed) });
+      if(closed?.superseded){
+        // The server checked the operation receipt before reporting a different sale.
+        const intents=readLocalJson(CHECKOUT_INTENTS_KEY,{});
+        if(intents[session.id]?.invoice.id===invoice.id){
+          delete intents[session.id];
+          await persistDurableJson(CHECKOUT_INTENTS_KEY,intents);
+        }
+        if(closed.status==='open')toast('La comanda se actualizó. Confirma el nuevo pedido antes de cobrar.','ok','checkout-updated:'+session.id);
+        else if(state.checkoutAccounts?.has(session.id))toast('Esta venta ya se cerró en otro equipo.','ok','checkout-closed:'+session.id);
+        return false;
+      }
       if (!closed) return false;
       await saveCheckoutIntent(invoice, session, paid, "closed");
     }
@@ -10808,9 +10826,8 @@ const App = (() => {
             try { await finishCheckoutIntent(intent); } catch (_) { /* The same durable receipt retries automatically. */ }
             continue;
           }
-          if(intent.stage==='review')continue;
           if (!await finishCheckoutIntent(intent)) {
-            if(readLocalJson(CHECKOUT_INTENTS_KEY,{})[intent.session.id]?.stage==='review')continue;
+            if(isLocalWalkInSession(intent.session))continue;
             toast("Un cobro guardado necesita revisión; se conserva para reintentar sin duplicarlo.", "error", "checkout-recovery-pending");
             continue;
           }
@@ -10878,7 +10895,7 @@ const App = (() => {
             toast("Cobro recuperado. Factura " + intent.invoice.number + ". Puedes reimprimirla desde Ventas.", "ok", "checkout-recovered");
             void flushAppsScriptOutbox();
           } else {
-            if(!intent.invoice.webOrderId)toast("El cobro sigue protegido y requiere revisión de la cuenta.", "error", "checkout-pending");
+            if(!intent.invoice.webOrderId&&readLocalJson(CHECKOUT_INTENTS_KEY,{})[sessionId])toast("El cobro sigue protegido y requiere revisión de la cuenta.", "error", "checkout-pending");
           }
         } catch (error) {
           if(!intent.invoice.webOrderId){
@@ -11026,7 +11043,8 @@ const App = (() => {
     });
     if (!completed) {
       receiptWindow?.close();
-      if(invoice.webOrderId){scheduleWebCheckoutRecovery();return;}
+      if(!readLocalJson(CHECKOUT_INTENTS_KEY,{})[session.id])return;
+      if(invoice.webOrderId||isLocalWalkInSession(session)){scheduleWebCheckoutRecovery();return;}
       toast("El cobro está protegido, pero falta confirmar el cierre de la cuenta. Reintenta para recuperar la misma operación.", "error", "checkout-close-pending");
       return;
     }
