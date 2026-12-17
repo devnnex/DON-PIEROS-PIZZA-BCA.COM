@@ -10365,13 +10365,11 @@ const App = (() => {
 
   const openPaymentDialog = (sessionId) => {
     if(individualSyncClient?.getConflict(sessionId)){
-      void askForConfirmation({title:'Esta venta cambió en otro equipo',message:'Conservamos tu borrador. Puedes usar la comanda actual del negocio para revisar y cobrar; esto reemplazará tus cambios pendientes de esta venta.',accept:'Usar comanda actual',cancel:'Conservar borrador'}).then(accept=>{
-        if(!accept)return;
-        const remote=individualSyncClient.resolveConflict(sessionId);
-        state.sessions=state.sessions.filter(row=>row.id!==sessionId);state.optimisticSessionStates.delete(sessionId);
-        if(remote)state.sessions.push(remote);
-        persistWalkInDrafts();renderAdminLive();if(remote)openPaymentDialog(sessionId);
-      });return;
+      const remote=individualSyncClient.resolveConflict(sessionId);
+      state.sessions=state.sessions.filter(row=>row.id!==sessionId);state.optimisticSessionStates.delete(sessionId);
+      if(remote)state.sessions.push(remote);
+      persistWalkInDrafts();renderAdminLive();
+      if(!remote){toast('Esta venta ya fue cobrada en otro equipo.','ok','individual-already-closed:'+sessionId);return;}
     }
     if (state.checkoutAccounts?.has(sessionId)) {
       toast("Esta cuenta ya se está cobrando. Puedes cobrar otra cuenta.", "ok", "payment-busy:"+sessionId);
